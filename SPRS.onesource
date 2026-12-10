@@ -1,0 +1,4252 @@
+SPRS/
+├── README.md
+├── app/
+│   ├── __init__.py
+│   ├── backend.py
+│   ├── models.py
+│   ├── system.py
+│   └── theme.py
+├── core/
+│   ├── __init__.py
+│   ├── db.py
+│   ├── levels.py
+│   ├── notifier.py
+│   └── reminder.py
+├── fonts/
+│   └── README.txt
+├── main.py
+├── qml/
+│   ├── Main.qml
+│   ├── components/
+│   │   ├── AddButton.qml
+│   │   ├── Background.qml
+│   │   ├── BambooLine.qml
+│   │   ├── CardBase.qml
+│   │   ├── Checker.qml
+│   │   ├── HeartCheck.qml
+│   │   ├── Icon.qml
+│   │   ├── LevelTag.qml
+│   │   ├── MemoCard.qml
+│   │   ├── MemoRow.qml
+│   │   ├── Moon.qml
+│   │   ├── PageHeader.qml
+│   │   ├── Pill.qml
+│   │   ├── PlayingCard.qml
+│   │   ├── Rail.qml
+│   │   ├── Ribbon.qml
+│   │   ├── Shoji.qml
+│   │   ├── Suit.qml
+│   │   ├── TitleBar.qml
+│   │   ├── Toast.qml
+│   │   └── Toggle.qml
+│   └── pages/
+│       ├── AddPage.qml
+│       ├── CalendarPage.qml
+│       ├── DonePage.qml
+│       ├── MemoPage.qml
+│       ├── PersonalPage.qml
+│       └── TodayPage.qml
+├── requirements.txt
+└── shinomiya.png
+<file path="README.md">
+# 輝夜備忘
+
+便利貼大小（440 × 680）的備忘錄 + 行事曆，PySide6 + Qt Quick (QML)。
+關閉視窗會縮到右下角系統匣，繼續在背景用 Windows 通知（winotify）提醒。
+
+## 執行
+
+```powershell
+pip install -r requirements.txt
+python main.py             # 平常這樣開
+```
+
+| 參數 | 用途 |
+|---|---|
+| `--remind-once` | 不開介面，只檢查一次提醒就結束（想改用工作排程器時用） |
+
+資料放在 `%APPDATA%\KaguyaMemo\`：`kaguya.db`（SQLite）、`avatar.png`、`icon.png`。
+
+## 操作
+
+| 操作 | 怎麼做 | 動畫 |
+|---|---|---|
+| 新增 | 「＋新增」或 `Ctrl+N`；`Ctrl+Enter` 儲存、`Esc` 返回 | 卡片像竹節一樣由下往上長出 |
+| 完成 | 點卡片左邊的方框（靶） | 一支箭飛進靶心，卡片移到「備忘錄の敗北」 |
+| 刪除 | 卡片按右鍵 →「刪除」 | 摺扇收起；底部 5 秒內可「復原」 |
+| 換頁 | 左側導覽列 | 直接切換 |
+| 換月 | 行事曆的 ‹ › | 月曆往左 / 右滑 |
+| 新增日程 | 行事曆雙擊日期 | 直接帶入日期 |
+| 特殊日程 | 在「備忘錄」頁滑鼠滑過 | 害羞：櫻色紅暈、輕抖兩下 |
+| 切換模式 | 側欄的月亮，或個人化 | 全部顏色、圓角平滑漸變 |
+| 逾期 | 自動 | 蓋上「敗北」印章 |
+| 今天全部完成 | 自動 | 滿月 + 金色光暈：「本日作戰，勝利。」 |
+| 拖曳視窗 | 拖頂端「⠿ 拖曳移動」那一條 | — |
+| 收到系統匣 | 右上角 ✕ | 系統匣右鍵：顯示 / 新增 / 暫停提醒 1 小時 / 切換模式 / 結束 |
+
+## 等級與提醒規則
+
+備忘錄**只存期限**，等級每次依剩餘時間算出來（`core/levels.py`）：
+
+| 等級 | 條件 | 顏色 | 提醒 |
+|---|---|---|---|
+| 普通 | 3 天以上、或沒設期限 | 冷灰藍 `#5B7A99` | 開機通知 |
+| 急件 | 3 天內 | 金 `#C9A24D` | 開機通知 + 升級通知（動態島之後另外接） |
+| 限時 | 24 小時內 | 深酒紅 `#8C1C2B` | 開機通知 + 升級通知 + 每 2 小時 |
+| 逾期 | 過了期限 | 深酒紅 + 敗北印章 | 通知一次 |
+
+- 新增時可以「釘選」等級，之後就不會自動變（過了期限仍算逾期）。
+- 每 2 小時從「變成限時」的那一刻起算；剛發過「升級為限時」的那一次不會再多射一支箭。
+- 行事曆的日程提醒（象牙白）和特殊日程（粉嫩色）都在**前一週、前三天、前一天**提醒。
+- 每一種提醒都記在 `notified` 表，不會重複；程式關掉一陣子再開，只補最近的那一次，不會一口氣連發。
+
+## 檔案結構
+
+```
+main.py            進入點：系統匣、單一執行個體、開機通知
+core/              純 Python，不依賴 Qt（可給排程腳本用）
+  levels.py        等級判斷
+  reminder.py      提醒邏輯
+  db.py            SQLite
+  notifier.py      winotify（非 Windows 時改印在終端機）
+app/               Qt 那一側
+  backend.py       給 QML 用的清單、統計、操作
+  models.py        會比對差異的 ListModel（讓新增 / 刪除動畫正常播放）
+  theme.py         兩種模式的所有顏色、圓角、動畫速度
+  system.py        開機自動啟動（HKCU Run 機碼）、程式圖示、圓形大頭貼
+qml/               介面
+  Main.qml
+  components/      側欄、卡片、拉門、圖示、月亮⋯⋯
+  pages/           本日の勝敗、行事曆、備忘錄、備忘錄の敗北、個人化、新增一則
+```
+
+## 想改顏色或動畫？
+
+- 顏色、圓角、動畫速度：`app/theme.py` 的 `ICE`、`CUTE` 兩份字典。
+- 等級門檻（3 天、24 小時、每 2 小時、行事曆的 7/3/1 天）：`core/levels.py` 最上面的常數。
+
+## 改用工作排程器（選用）
+
+預設是系統匣常駐。若想在程式沒開時也提醒，可以在工作排程器新增一個每 15 分鐘執行的工作：
+
+```
+程式：C:\路徑\pythonw.exe
+引數："C:\路徑\kaguya_memo\main.py" --remind-once
+```
+
+它和介面共用同一個資料庫和同一套提醒邏輯，不會重複通知。
+
+## 打包成 exe
+
+```powershell
+pip install pyinstaller
+pyinstaller --noconsole --name KaguyaMemo --add-data "qml;qml" main.py
+```
+</file>
+
+<file path="app\__init__.py">
+
+</file>
+
+<file path="app\backend.py">
+"""QML 和資料之間的橋樑：提供清單模型、統計數字，以及新增 / 完成 / 刪除等操作。"""
+from __future__ import annotations
+
+import calendar
+import re
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from core.db import Database
+from core.levels import (CAL_NAMES, CAL_PLAIN, CAL_SPECIAL, LEVEL_NAMES, LIMIT, MEMO_LEVELS,NORMAL, OVERDUE, URGENT, human_left, memo_level)
+from core.reminder import ReminderEngine
+from .models import DiffListModel
+from .system import make_round_avatar, set_autostart
+from .theme import Theme
+
+RANK = {OVERDUE: 0, LIMIT: 1, URGENT: 2, NORMAL: 3}
+WEEKDAYS = "月火水木金土日"
+# 撲克牌：備忘錄依等級抽牌，行事曆的點數 = 日期
+CARD = {LIMIT: ("A", "heart"), URGENT: ("K", "diamond"), NORMAL: ("Q", "spade"), OVERDUE: ("A", "heart")}
+CAL_SUIT = {CAL_PLAIN: "club", CAL_SPECIAL: "heart"}
+CN_MONTH = "一二三四五六七八九十"
+EN_MONTH = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split()   # 不受系統語系影響
+EN_WEEKDAY = "MON TUE WED THU FRI SAT SUN".split()
+
+
+def cn_num(n: int) -> str:
+    if n <= 10:
+        return CN_MONTH[n - 1]
+    if n < 20:
+        return "十" + (CN_MONTH[n - 11] if n > 10 else "")
+    tens, ones = divmod(n, 10)
+    return CN_MONTH[tens - 1] + "十" + (CN_MONTH[ones - 1] if ones else "")
+
+
+DUE_RE = re.compile(r"^\s*(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?\s*$")
+
+
+def parse_due(text: str, kind: str) -> datetime | None:
+    m = DUE_RE.match(text or "")
+    if not m:
+        return None
+    y, mo, d, hh, mm = m.groups()
+    try:
+        if hh is None:
+            t = time(23, 59) if kind == "memo" else time(9, 0)
+        else:
+            t = time(int(hh), int(mm))
+        return datetime.combine(date(int(y), int(mo), int(d)), t)
+    except ValueError:
+        return None
+
+
+def fmt_due(dt: datetime) -> str:
+    return dt.strftime("%Y/%m/%d %H:%M")
+
+
+class Backend(QObject):
+    statsChanged = Signal()
+    filterChanged = Signal()
+    settingsChanged = Signal()
+    dataRefreshed = Signal()
+    undoable = Signal(str, str, int)
+    showPage = Signal(int)
+
+    def __init__(self, db: Database, engine: ReminderEngine, theme: Theme, data_dir: Path,
+                 parent=None):
+        super().__init__(parent)
+        self.db, self.engine, self.theme, self.data_dir = db, engine, theme, data_dir
+        self._filter = "all"
+        self._stats: dict = {}
+        self._avatar_rev = 0
+        roles = ["id", "kind", "title", "level", "tag", "dueText", "whenText", "hasCheck",
+                 "pinned", "group", "doneTime", "rank", "suit"]
+        self._today = DiffListModel(roles, self)
+        self._memo = DiffListModel(roles, self)
+        self._done = DiffListModel(roles, self)
+        self.refresh()
+
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._on_timer)
+        self._timer.start(30_000)
+
+    # ================================================================ 清單
+    def _get_today(self):
+        return self._today
+
+    def _get_memo(self):
+        return self._memo
+
+    def _get_done(self):
+        return self._done
+
+    todayModel = Property(QObject, _get_today, constant=True)
+    memoModel = Property(QObject, _get_memo, constant=True)
+    doneModel = Property(QObject, _get_done, constant=True)
+
+    def _memo_row(self, m: dict, now: datetime) -> dict:
+        lv = memo_level(m["due"], now, m["pinned"])
+        due = m["due"]
+        if due is None:
+            due_text = "未設期限"
+            when = "—"
+        else:
+            when = self._when(due, now)
+            if lv == OVERDUE:
+                due_text = human_left(due, now)
+            elif lv == NORMAL:
+                due_text = when
+            else:
+                due_text = f"{when} 前 · {human_left(due, now)}"
+        if m["pinned"]:
+            due_text += " · 釘選"
+        return {"id": m["id"], "kind": "memo", "title": m["title"], "level": lv,
+                "tag": LEVEL_NAMES[lv], "dueText": due_text, "whenText": when,
+                "hasCheck": m["has_check"], "pinned": bool(m["pinned"]), "group": "", "doneTime": "",
+                "rank": CARD[lv][0], "suit": CARD[lv][1]}
+
+    @staticmethod
+    def _when(dt: datetime, now: datetime) -> str:
+        if dt.date() == now.date():
+            return f"今天 {dt:%H:%M}"
+        if dt.date() == now.date() + timedelta(days=1):
+            return f"明天 {dt:%H:%M}"
+        return dt.strftime("%m/%d") + ("" if dt.time() in (time(23, 59), time(0, 0)) else f" {dt:%H:%M}")
+
+    def refresh(self) -> None:
+        now = datetime.now()
+        memos = self.db.items(kind="memo", done=False)
+        rows = [self._memo_row(m, now) for m in memos]
+        rows.sort(key=lambda r: (RANK[r["level"]], self._due_of(r["id"], memos)))
+        self._today.set_rows(rows)
+
+        # 備忘錄頁：備忘錄 + 今天以後的行事曆，依日期混排
+        start = datetime.combine(now.date(), time())
+        mixed = []
+        for m in memos:
+            mixed.append((m["due"] or datetime.max, self._memo_row(m, now)))
+        for c in self.db.items(kind="cal", done=False):
+            if c["due"] and c["due"] >= start:
+                mixed.append((c["due"], {
+                    "id": c["id"], "kind": "cal", "title": c["title"], "level": c["cal_level"],
+                    "tag": "特殊" if c["cal_level"] == CAL_SPECIAL else "日程",
+                    "dueText": CAL_NAMES[c["cal_level"]], "whenText": self._when(c["due"], now),
+                    "hasCheck": False, "pinned": False, "group": "", "doneTime": "",
+                    "rank": str(c["due"].day), "suit": CAL_SUIT.get(c["cal_level"], "club")}))
+        mixed.sort(key=lambda x: x[0])
+        if self._filter != "all":
+            mixed = [x for x in mixed if x[1]["kind"] == self._filter]
+        self._memo.set_rows([r for _, r in mixed])
+
+        # 備忘錄の敗北：完成的，依完成時間分組
+        done = sorted(self.db.items(kind="memo", done=True), key=lambda m: m["done_at"], reverse=True)
+        drows = []
+        for m in done:
+            d = m["done_at"].date()
+            group = ("今天" if d == now.date() else "昨天" if d == now.date() - timedelta(days=1)
+                     else d.strftime("%m/%d"))
+            lv = memo_level(m["due"], m["done_at"], m["pinned"])
+            drows.append({"id": m["id"], "kind": "memo", "title": m["title"], "level": lv,
+                          "tag": LEVEL_NAMES[lv], "dueText": "", "whenText": "", "hasCheck": True,
+                          "pinned": False, "group": group, "doneTime": m["done_at"].strftime("%H:%M"),
+                          "rank": CARD[lv][0], "suit": CARD[lv][1]})
+        self._done.set_rows(drows)
+
+        counts = {k: 0 for k in RANK}
+        for r in rows:
+            counts[r["level"]] += 1
+        done_today = sum(1 for m in done if m["done_at"].date() == now.date())
+        this_month = sum(1 for m in done if (m["done_at"].year, m["done_at"].month) == (now.year, now.month))
+        self._stats = {
+            **counts,
+            "remaining": len(rows), "doneToday": done_today, "doneMonth": this_month,
+            "total": len(rows) + done_today,
+            "dateText": f"{cn_num(now.month)}月{cn_num(now.day)}日 · {WEEKDAYS[now.weekday()]}曜",
+            "dateEn": f"{EN_MONTH[now.month - 1]} {now.day:02d} · {EN_WEEKDAY[now.weekday()]}",
+            "year": now.year, "month": now.month, "day": now.day,
+        }
+        self.statsChanged.emit()
+        self.dataRefreshed.emit()
+
+    @staticmethod
+    def _due_of(item_id: int, memos: list[dict]) -> datetime:
+        for m in memos:
+            if m["id"] == item_id:
+                return m["due"] or datetime.max
+        return datetime.max
+
+    def _on_timer(self) -> None:
+        self.refresh()
+        self.engine.tick(datetime.now())
+
+    def _get_stats(self):
+        return self._stats
+
+    stats = Property("QVariantMap", _get_stats, notify=statsChanged)
+
+    def _get_filter(self):
+        return self._filter
+
+    def _set_filter(self, f: str):
+        if f in ("all", "memo", "cal") and f != self._filter:
+            self._filter = f
+            self.filterChanged.emit()
+            self.refresh()
+
+    memoFilter = Property(str, _get_filter, _set_filter, notify=filterChanged)
+
+    # ================================================================ 操作
+    @Slot(str, str, str, str, str, bool, result=str)
+    def addItem(self, kind, title, due_text, cal_level, pinned, has_check):  # noqa: N802
+        title = (title or "").strip()
+        if not title:
+            return "請先寫下內容"
+        due = parse_due(due_text, kind) if due_text.strip() else None
+        if due_text.strip() and due is None:
+            return "日期格式看不懂，請寫成 2026/12/05 09:00"
+        if kind == "cal":
+            if due is None:
+                return "行事曆需要日期"
+            self.db.add_item("cal", title, due, cal_level=cal_level if cal_level in CAL_NAMES else CAL_PLAIN,
+                             has_check=False)
+        else:
+            self.db.add_item("memo", title, due, pinned=pinned if pinned in MEMO_LEVELS else None,
+                             has_check=has_check)
+        self.refresh()
+        self.engine.tick(datetime.now())
+        return ""
+
+    @Slot(int)
+    def complete(self, item_id):
+        item = self.db.get(item_id)
+        if not item:
+            return
+        self.db.set_done(item_id, datetime.now().replace(microsecond=0))
+        self.refresh()
+        self.undoable.emit(f"已命中〈{item['title']}〉", "done", item_id)
+
+    @Slot(int)
+    def uncomplete(self, item_id):
+        self.db.set_done(item_id, None)
+        self.refresh()
+
+    @Slot(int)
+    def deleteItem(self, item_id):  # noqa: N802
+        item = self.db.get(item_id)
+        if not item:
+            return
+        self.db.set_deleted(item_id, True)
+        self.refresh()
+        self.undoable.emit(f"已刪除〈{item['title']}〉", "delete", item_id)
+
+    @Slot(str, int)
+    def undo(self, action, item_id):
+        if action == "done":
+            self.db.set_done(item_id, None)
+        elif action == "delete":
+            self.db.set_deleted(item_id, False)
+        self.refresh()
+
+    @Slot(int)
+    def pauseReminders(self, minutes):  # noqa: N802
+        self.engine.paused_until = datetime.now() + timedelta(minutes=minutes)
+
+    # ================================================================ 新增頁輔助
+    @Slot(str, str, result="QVariantMap")
+    def previewLevel(self, due_text, pinned):  # noqa: N802
+        """新增頁即時顯示：輸入期限後自動算出的等級。"""
+        now = datetime.now()
+        due = parse_due(due_text, "memo") if due_text.strip() else None
+        if due_text.strip() and due is None:
+            return {"ok": False, "level": NORMAL, "text": "日期格式：2026/12/05 09:00"}
+        auto = memo_level(due, now)
+        lv = memo_level(due, now, pinned if pinned in MEMO_LEVELS else None)
+        if due is None:
+            text = "沒有期限 → 普通"
+        else:
+            text = f"自動：{LEVEL_NAMES[auto]}（{human_left(due, now)}）"
+        if lv != auto:
+            text += f" → 釘選為{LEVEL_NAMES[lv]}"
+        return {"ok": True, "level": lv, "auto": auto, "text": text}
+
+    @Slot(str, str, result=str)
+    def quickDue(self, which, kind):  # noqa: N802
+        now = datetime.now()
+        default_t = time(23, 59) if kind == "memo" else time(9, 0)
+        if which == "today":
+            dt = datetime.combine(now.date(), default_t)
+        elif which == "tomorrow":
+            dt = datetime.combine(now.date() + timedelta(days=1), default_t)
+        elif which == "3days":
+            dt = datetime.combine(now.date() + timedelta(days=3), default_t)
+        elif which == "week":
+            dt = datetime.combine(now.date() + timedelta(days=7), default_t)
+        else:
+            return ""
+        return fmt_due(dt)
+
+    # ================================================================ 月曆
+    @Slot(int, int, result="QVariantList")
+    def monthCells(self, year, month):  # noqa: N802
+        """固定 6 週 × 7 天，週日開頭。"""
+        today = date.today()
+        cal = calendar.Calendar(firstweekday=6)
+        days = list(cal.itermonthdates(year, month))
+        while len(days) < 42:
+            days.append(days[-1] + timedelta(days=1))
+        events: dict[date, set] = {}
+        for c in self.db.items(kind="cal"):
+            if c["due"]:
+                events.setdefault(c["due"].date(), set()).add(c["cal_level"])
+        cells = []
+        for i, d in enumerate(days[:42]):
+            lv = events.get(d, set())
+            cells.append({"y": d.year, "m": d.month, "d": d.day, "inMonth": d.month == month,
+                          "isToday": d == today, "plain": CAL_PLAIN in lv,
+                          "special": CAL_SPECIAL in lv, "sunday": i % 7 == 0, "saturday": i % 7 == 6})
+        return cells
+
+    @Slot(int, int, int, result="QVariantList")
+    def eventsOn(self, y, m, d):  # noqa: N802
+        target = date(y, m, d)
+        out = [{"id": c["id"], "title": c["title"], "time": c["due"].strftime("%H:%M"),
+                "level": c["cal_level"], "name": CAL_NAMES[c["cal_level"]],
+                "rank": str(c["due"].day), "suit": CAL_SUIT.get(c["cal_level"], "club")}
+               for c in self.db.items(kind="cal") if c["due"] and c["due"].date() == target]
+        return sorted(out, key=lambda e: e["time"])
+
+    @Slot(int, int, int, result=str)
+    def dateText(self, y, m, d):  # noqa: N802
+        return fmt_due(datetime(y, m, d, 9, 0))
+
+    # ================================================================ 個人化
+    def _get_avatar(self) -> str:
+        p = self.data_dir / "avatar.png"
+        return QUrl.fromLocalFile(str(p)).toString() + f"?v={self._avatar_rev}" if p.exists() else ""
+
+    avatarUrl = Property(str, _get_avatar, notify=settingsChanged)
+
+    @Slot(str, result=bool)
+    def setAvatar(self, file_url):  # noqa: N802
+        src = QUrl(file_url).toLocalFile() or file_url
+        ok = make_round_avatar(src, self.data_dir / "avatar.png")
+        if ok:
+            self._avatar_rev += 1
+            self.settingsChanged.emit()
+        return ok
+
+    @Slot()
+    def clearAvatar(self):  # noqa: N802
+        p = self.data_dir / "avatar.png"
+        if p.exists():
+            p.unlink()
+        self._avatar_rev += 1
+        self.settingsChanged.emit()
+
+    def _flag(self, key: str, default: bool) -> bool:
+        return self.db.setting(key, "1" if default else "0") == "1"
+
+    def _get_topmost(self):
+        return self._flag("topmost", True)
+
+    def _set_topmost(self, v):
+        self.db.set_setting("topmost", "1" if v else "0")
+        self.settingsChanged.emit()
+
+    topmost = Property(bool, _get_topmost, _set_topmost, notify=settingsChanged)
+
+    def _get_autostart(self):
+        return self._flag("autostart", False)
+
+    def _set_autostart(self, v):
+        set_autostart(bool(v))
+        self.db.set_setting("autostart", "1" if v else "0")
+        self.settingsChanged.emit()
+
+    autostart = Property(bool, _get_autostart, _set_autostart, notify=settingsChanged)
+
+    def _get_opacity(self):
+        return float(self.db.setting("opacity", "0.96"))
+
+    def _set_opacity(self, v):
+        self.db.set_setting("opacity", f"{max(0.4, min(1.0, float(v))):.2f}")
+        self.settingsChanged.emit()
+
+    opacity = Property(float, _get_opacity, _set_opacity, notify=settingsChanged)
+
+    @Slot(str)
+    def setMode(self, mode):  # noqa: N802
+        self.theme.mode = mode
+        self.db.set_setting("mode", self.theme.mode)
+
+    @Slot()
+    def toggleMode(self):  # noqa: N802
+        self.setMode("sunny" if self.theme.mode == "ice" else "ice")
+</file>
+
+<file path="app\models.py">
+"""一個會「比對差異」的 ListModel。
+
+每次重新整理只對新增 / 刪除 / 移動 / 內容變更的列發出對應訊號，
+所以 QML ListView 的 add / remove / displaced 動畫能正常播放，
+而不是整份清單閃一下重畫。
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import (Property, QAbstractListModel, QByteArray, QModelIndex, Qt,
+                            Signal)
+
+
+class DiffListModel(QAbstractListModel):
+    countChanged = Signal()
+
+    def __init__(self, roles: list[str], parent=None):
+        super().__init__(parent)
+        self._names = roles
+        self._roles = {Qt.UserRole + 1 + i: QByteArray(n.encode()) for i, n in enumerate(roles)}
+        self._rows: list[dict] = []
+
+    # ---- Qt 介面 ----
+    def rowCount(self, parent=QModelIndex()):  # noqa: N802
+        return 0 if parent.isValid() else len(self._rows)
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid() or role not in self._roles:
+            return None
+        return self._rows[index.row()].get(self._names[role - Qt.UserRole - 1])
+
+    def roleNames(self):  # noqa: N802
+        return self._roles
+
+    def _count(self) -> int:
+        return len(self._rows)
+
+    count = Property(int, _count, notify=countChanged)
+
+    def rows(self) -> list[dict]:
+        return list(self._rows)
+
+    # ---- 比對差異 ----
+    def set_rows(self, rows: list[dict]) -> None:
+        before = len(self._rows)
+        new_ids = [r["id"] for r in rows]
+        keep = set(new_ids)
+
+        for i in range(len(self._rows) - 1, -1, -1):          # 1. 刪掉不見的
+            if self._rows[i]["id"] not in keep:
+                self.beginRemoveRows(QModelIndex(), i, i)
+                del self._rows[i]
+                self.endRemoveRows()
+
+        for i, row in enumerate(rows):                         # 2. 依新順序插入 / 移動 / 更新
+            cur_ids = [r["id"] for r in self._rows]
+            if i < len(cur_ids) and cur_ids[i] == row["id"]:
+                if self._rows[i] != row:
+                    self._rows[i] = row
+                    idx = self.index(i)
+                    self.dataChanged.emit(idx, idx)
+                continue
+            if row["id"] in cur_ids:
+                j = cur_ids.index(row["id"])                   # j > i
+                self.beginMoveRows(QModelIndex(), j, j, QModelIndex(), i)
+                self._rows.insert(i, self._rows.pop(j))
+                self.endMoveRows()
+                if self._rows[i] != row:
+                    self._rows[i] = row
+                    idx = self.index(i)
+                    self.dataChanged.emit(idx, idx)
+            else:
+                self.beginInsertRows(QModelIndex(), i, i)
+                self._rows.insert(i, row)
+                self.endInsertRows()
+
+        if len(self._rows) != before:
+            self.countChanged.emit()
+</file>
+
+<file path="app\system.py">
+"""和作業系統打交道的小工具：資料夾、開機自動啟動、程式圖示。"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPixmap
+
+APP_DIR_NAME = "KaguyaMemo"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "KaguyaMemo"
+
+
+def data_dir() -> Path:
+    base = os.environ.get("APPDATA") or str(Path.home() / ".local" / "share")
+    p = Path(base) / APP_DIR_NAME
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def launch_command() -> str:
+    """開機自動啟動時要執行的指令。打包成 exe 後就是 exe 本身。"""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    exe = Path(sys.executable)
+    pyw = exe.with_name("pythonw.exe")           # 用 pythonw 才不會跳出黑色主控台
+    main = Path(__file__).resolve().parent.parent / "main.py"
+    return f'"{pyw if pyw.exists() else exe}" "{main}"'
+
+
+def set_autostart(enabled: bool) -> bool:
+    """寫入 / 移除 HKCU 的 Run 機碼（不需要系統管理員權限）。非 Windows 直接略過。"""
+    if sys.platform != "win32":
+        return False
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, launch_command())
+        else:
+            try:
+                winreg.DeleteValue(key, RUN_NAME)
+            except FileNotFoundError:
+                pass
+    return True
+
+
+# 程式圖示：專案根目錄的 shinomiya.png
+ICON_FILE = Path(__file__).resolve().parent.parent / "shinomiya.png"
+
+
+def app_icon() -> QIcon:
+    return QIcon(str(ICON_FILE))
+
+
+def save_icon_png(path: Path) -> str:
+    """複製一份 128×128 的圖示給 Windows 通知用（winotify 要絕對路徑）。找不到圖就回傳空字串。"""
+    pm = QPixmap(str(ICON_FILE))
+    if pm.isNull():
+        return ""
+    pm.scaled(128, 128, Qt.KeepAspectRatio, Qt.SmoothTransformation).save(str(path), "PNG")
+    return str(path.resolve())
+
+
+def make_round_avatar(src: str, dst: Path, size: int = 256) -> bool:
+    """把使用者上傳的圖片置中裁成圓形 PNG。"""
+    img = QPixmap(src)
+    if img.isNull():
+        return False
+    side = min(img.width(), img.height())
+    img = img.copy((img.width() - side) // 2, (img.height() - side) // 2, side, side)
+    img = img.scaled(size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    out = QPixmap(size, size)
+    out.fill(Qt.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing)
+    path = QPainterPath()
+    path.addEllipse(QRectF(0, 0, size, size))
+    p.setClipPath(path)
+    p.drawPixmap(0, 0, img)
+    p.end()
+    return out.save(str(dst), "PNG")
+
+</file>
+
+<file path="app\theme.py">
+"""主題：所有顏色、圓角、動畫速度都在這裡。QML 透過 Theme.c.<名稱> 取用。
+
+切換模式時只換一份字典並發出 changed，QML 那邊的 Behavior/ColorAnimation
+會讓整個介面平滑漸變過去。
+
+兩種模式（和 QML 一致）：
+    ice   冰輝夜：深色 · 夜の賭場
+    sunny 小輝夜：淺色 · 夕焼け風船
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtGui import QFontDatabase
+
+MODES = ("ice", "sunny")
+LEGACY = {"cute": "sunny"}          # 舊版資料庫存的是 cute
+
+# 不隨模式改變的語意色（使用者指定）
+FIXED = {
+    "ink0": "#1A1A1F",      # 墨黑
+    "gold": "#C9A24D",      # 金
+    "wine": "#8C1C2B",      # 深酒紅
+    "ivory": "#F5F0E6",     # 象牙白
+    "iceBlue": "#5B7A99",   # 冷灰藍
+    "pink": "#F6C1CC",      # 粉嫩色
+    "sakura": "#E8A0B0",    # 害羞櫻色
+    # 等級 → 主色
+    "limit": "#8C1C2B", "urgent": "#C9A24D", "normal": "#5B7A99", "overdue": "#8C1C2B",
+    "plain": "#F5F0E6", "special": "#F6C1CC",
+    # 牌面上的花色顏色（牌面一律是淺色，所以兩種模式共用）
+    "suit_limit": "#C4283C",    # A♥ 限時
+    "suit_urgent": "#B8892E",   # K♦ 急件
+    "suit_normal": "#2B3A4A",   # Q♠ 普通
+    "suit_overdue": "#8C1C2B",  # A♥ 逾期
+    "suit_plain": "#1A1A1F",    # ♣ 日程
+    "suit_special": "#E0577A",  # ♥ 特殊日程
+    # 側欄兩種模式都一樣：黑底紅線
+    "railBg": "#120A0D", "railLine": "#C4283C", "railInk": "#E8DCD0", "railActive": "#F5F0E6",
+}
+
+ICE = {
+    "mode": "ice", "modeName": "冰輝夜", "dark": True,
+    "bg": "#1A0D12", "panel": "#22121A", "line": "#4A2630",
+    "ink": "#F5F0E6", "sub": "#C9B8B0", "faint": "#8A7A7E",
+    "accent": "#F6A3B4", "red": "#C4283C", "moon": "#C9A24D",
+    "card": "#F5F0E6", "specialCard": "#FBE3EA", "cardInk": "#1A0D12", "cardMuted": "#7A6A6E",
+    "stamp": "#C4283C", "hardShadow": True, "shadow": "#8C1C2B",
+    "btn": "#C4283C", "btnInk": "#FFFFFF", "btnShadow": "#5A0F1A",
+    "checkA": "#2A1218", "checkB": "#3A1620",
+    "titleShadow": "#C4283C", "ribbonTop": 34, "ribbonH": 14, "ribbonAngle": -4,
+    "radius": 4, "cardRadius": 6, "pillRadius": 4, "windowRadius": 10,
+    "anim": 160, "bounce": False,
+}
+
+SUNNY = {
+    "mode": "sunny", "modeName": "小輝夜", "dark": False,
+    "bg": "#F2AEB7", "panel": "#FFF6F2", "line": "#E8B4BF",
+    "ink": "#3A1A22", "sub": "#7A4A55", "faint": "#A07A84",
+    "accent": "#8C1C2B", "red": "#D92B3A", "moon": "#FBE9A6",
+    "card": "#FFFDFB", "specialCard": "#FFE8EE", "cardInk": "#3A1A22", "cardMuted": "#9A7A82",
+    "stamp": "#D92B3A", "hardShadow": False, "shadow": "#B0607A",
+    "btn": "#D92B3A", "btnInk": "#FFFFFF", "btnShadow": "#8C1C2B",
+    "checkA": "#FFF4F4", "checkB": "#F9D5DC",
+    "titleShadow": "#FFFFFF", "ribbonTop": 40, "ribbonH": 10, "ribbonAngle": -2,
+    "radius": 14, "cardRadius": 16, "pillRadius": 999, "windowRadius": 18,
+    "anim": 260, "bounce": True,
+}
+
+
+def _pick_font(*candidates: str) -> str:
+    have = set(QFontDatabase.families())
+    for c in candidates:
+        if c in have:
+            return c
+    return candidates[-1]
+
+
+def normalize_mode(mode: str | None) -> str:
+    mode = LEGACY.get(mode or "", mode)
+    return mode if mode in MODES else "ice"
+
+
+class Theme(QObject):
+    changed = Signal()
+
+    def __init__(self, mode: str = "ice", parent=None):
+        super().__init__(parent)
+        self._mode = normalize_mode(mode)
+        # 有裝 Noto / Playfair 就用；Windows 預設退回標楷體 / 微軟正黑體 / Georgia
+        self._fonts = {
+            "serif": _pick_font("Noto Serif TC", "Noto Serif CJK TC", "DFKai-SB", "標楷體", "serif"),
+            "sans": _pick_font("Noto Sans TC", "Noto Sans CJK TC", "Microsoft JhengHei UI",
+                               "Microsoft JhengHei", "sans-serif"),
+            "display": _pick_font("Playfair Display", "Georgia", "Times New Roman", "serif"),
+        }
+
+    def _get_c(self) -> dict:
+        base = ICE if self._mode == "ice" else SUNNY
+        return {**FIXED, **base, **self._fonts}
+
+    c = Property("QVariantMap", _get_c, notify=changed)
+
+    def _get_mode(self) -> str:
+        return self._mode
+
+    def _set_mode(self, mode: str) -> None:
+        mode = normalize_mode(mode)
+        if mode != self._mode:
+            self._mode = mode
+            self.changed.emit()
+
+    mode = Property(str, _get_mode, _set_mode, notify=changed)
+
+    @Slot()
+    def toggle(self) -> None:
+        self._set_mode("sunny" if self._mode == "ice" else "ice")
+
+</file>
+
+<file path="core\__init__.py">
+
+</file>
+
+<file path="core\db.py">
+"""SQLite 資料層。介面和提醒邏輯都透過這裡讀寫，不直接碰 SQL。"""
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+FMT = "%Y-%m-%dT%H:%M:%S"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind        TEXT NOT NULL CHECK (kind IN ('memo', 'cal')),
+    title       TEXT NOT NULL,
+    due         TEXT,              -- 備忘錄：期限；行事曆：日程時間
+    cal_level   TEXT,              -- 行事曆：plain / special
+    pinned      TEXT,              -- 備忘錄：手動釘選的等級，NULL = 自動
+    has_check   INTEGER NOT NULL DEFAULT 1,
+    done_at     TEXT,
+    deleted     INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notified (
+    item_id  INTEGER NOT NULL,
+    key      TEXT NOT NULL,
+    sent_at  TEXT NOT NULL,
+    PRIMARY KEY (item_id, key)
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+
+def to_text(dt: datetime | None) -> str | None:
+    return dt.strftime(FMT) if dt else None
+
+
+def to_dt(text: str | None) -> datetime | None:
+    return datetime.strptime(text, FMT) if text else None
+
+
+class Database:
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        self.conn = sqlite3.connect(self.path, timeout=5)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")   # 讓排程腳本和介面可以同時讀寫
+        self.conn.executescript(SCHEMA)
+        self.conn.commit()
+
+    # ---------- items ----------
+    def add_item(self, kind: str, title: str, due: datetime | None = None, *,
+                 cal_level: str | None = None, pinned: str | None = None,
+                 has_check: bool = True, created_at: datetime | None = None) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO items (kind, title, due, cal_level, pinned, has_check, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (kind, title, to_text(due), cal_level, pinned, int(has_check),
+             to_text(created_at or datetime.now().replace(microsecond=0))),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def get(self, item_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        return self._row(row) if row else None
+
+    def items(self, *, kind: str | None = None, done: bool | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM items WHERE deleted = 0", []
+        if kind:
+            sql += " AND kind = ?"
+            args.append(kind)
+        if done is True:
+            sql += " AND done_at IS NOT NULL"
+        elif done is False:
+            sql += " AND done_at IS NULL"
+        return [self._row(r) for r in self.conn.execute(sql, args)]
+
+    def set_done(self, item_id: int, when: datetime | None) -> None:
+        self.conn.execute("UPDATE items SET done_at = ? WHERE id = ?", (to_text(when), item_id))
+        self.conn.commit()
+
+    def set_deleted(self, item_id: int, deleted: bool) -> None:
+        self.conn.execute("UPDATE items SET deleted = ? WHERE id = ?", (int(deleted), item_id))
+        self.conn.commit()
+
+    def count(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+
+    @staticmethod
+    def _row(row: sqlite3.Row) -> dict:
+        d = dict(row)
+        for k in ("due", "done_at", "created_at"):
+            d[k] = to_dt(d[k])
+        d["has_check"] = bool(d["has_check"])
+        return d
+
+    # ---------- notified ----------
+    def was_notified(self, item_id: int, key: str) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM notified WHERE item_id = ? AND key = ?", (item_id, key)
+        ).fetchone() is not None
+
+    def mark_notified(self, item_id: int, key: str, when: datetime) -> None:
+        self.conn.execute(
+            "INSERT OR IGNORE INTO notified (item_id, key, sent_at) VALUES (?, ?, ?)",
+            (item_id, key, to_text(when)),
+        )
+        self.conn.commit()
+
+    # ---------- settings ----------
+    def setting(self, key: str, default: str | None = None) -> str | None:
+        row = self.conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_setting(self, key: str, value: str | None) -> None:
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+        self.conn.commit()
+
+</file>
+
+<file path="core\levels.py">
+"""等級判斷：資料庫只存期限，等級在需要時才依「剩餘時間」算出來。"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+NORMAL = "normal"      # 普通：3 天以上（冷灰藍）
+URGENT = "urgent"      # 急件：3 天內（金）
+LIMIT = "limit"        # 限時：24 小時內（深酒紅）
+OVERDUE = "overdue"    # 逾期
+
+MEMO_LEVELS = (NORMAL, URGENT, LIMIT)
+LEVEL_NAMES = {NORMAL: "普通", URGENT: "急件", LIMIT: "限時", OVERDUE: "逾期"}
+
+URGENT_WINDOW = timedelta(days=3)
+LIMIT_WINDOW = timedelta(hours=24)
+LIMIT_REPEAT = timedelta(hours=2)
+
+# 行事曆：一般日程與特殊日程都在前一週、前三天、前一天提醒
+CAL_PLAIN = "plain"
+CAL_SPECIAL = "special"
+CAL_NAMES = {CAL_PLAIN: "日程提醒", CAL_SPECIAL: "特殊日程"}
+CAL_OFFSETS = (timedelta(days=7), timedelta(days=3), timedelta(days=1))
+CAL_OFFSET_NAMES = {7: "前一週", 3: "前三天", 1: "前一天"}
+
+
+def memo_level(due: datetime | None, now: datetime, pinned: str | None = None) -> str:
+    """依期限自動判斷等級；pinned（手動釘選）優先，但過了期限一律算逾期。"""
+    if due is not None and due - now < timedelta(0):
+        return OVERDUE
+    if pinned in MEMO_LEVELS:
+        return pinned
+    if due is None:
+        return NORMAL
+    left = due - now
+    if left <= LIMIT_WINDOW:
+        return LIMIT
+    if left <= URGENT_WINDOW:
+        return URGENT
+    return NORMAL
+
+
+def level_since(due: datetime, level: str) -> datetime | None:
+    """自動等級「從什麼時候開始」成立。"""
+    if level == URGENT:
+        return due - URGENT_WINDOW
+    if level == LIMIT:
+        return due - LIMIT_WINDOW
+    if level == OVERDUE:
+        return due
+    return None
+
+
+def human_left(due: datetime, now: datetime) -> str:
+    """剩餘時間的口語說法，例如「剩 18 小時」「剩 2 天」「逾期 3 小時」。"""
+    delta = due - now
+    sign_over = delta < timedelta(0)
+    delta = abs(delta)
+    mins = int(delta.total_seconds() // 60)
+    if mins < 60:
+        text = f"{max(mins, 1)} 分鐘"
+    elif mins < 60 * 24:
+        h, m = divmod(mins, 60)
+        text = f"{h} 小時" + (f" {m} 分" if h < 3 and m else "")
+    else:
+        text = f"{mins // (60 * 24)} 天"
+    return ("逾期 " if sign_over else "剩 ") + text
+
+</file>
+
+<file path="core\notifier.py">
+"""通知出口：Windows 上用 winotify 發 Toast，其他平台（或沒裝 winotify）只印在終端機。"""
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+
+try:  # winotify 只在 Windows 上有用
+    from winotify import Notification, audio  # type: ignore
+except Exception:  # noqa: BLE001
+    Notification = None
+    audio = None
+
+APP_ID = "輝夜備忘"
+
+
+@dataclass
+class Notifier:
+    app_id: str = APP_ID
+    icon_path: str = ""
+
+    @property
+    def native(self) -> bool:
+        return Notification is not None and sys.platform == "win32"
+
+    def send(self, title: str, msg: str, *, loud: bool = False) -> None:
+        if not self.native:
+            print(f"[通知] {title} — {msg}")
+            return
+        toast = Notification(
+            app_id=self.app_id,
+            title=title,
+            msg=msg,
+            icon=self.icon_path,            # winotify 需要絕對路徑
+            duration="long" if loud else "short",
+        )
+        toast.set_audio(audio.Reminder if loud else audio.Default, loop=False)
+        try:
+            toast.show()
+        except Exception as exc:  # noqa: BLE001  通知失敗不該讓程式倒下
+            print(f"[通知失敗] {exc}")
+
+</file>
+
+<file path="core\reminder.py">
+"""提醒邏輯：純 Python、不依賴 Qt。
+
+系統匣版每分鐘呼叫一次 tick()；若日後想改用 Windows 工作排程器，
+只要讓排程執行 `main.py --remind-once`，呼叫的是同一套邏輯。
+
+每一種提醒都會在 notified 表留下一筆（item_id + key），
+所以重複呼叫不會重複通知，程式關掉一陣子再開也會補上錯過的提醒。
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from .db import Database
+from .levels import (CAL_OFFSET_NAMES, CAL_OFFSETS, CAL_SPECIAL, LEVEL_NAMES, LIMIT,
+                     LIMIT_REPEAT, LIMIT_WINDOW, OVERDUE, URGENT, human_left, level_since,
+                     memo_level)
+from .notifier import Notifier
+
+BOOT_ID = 0   # 開機通知用的假 item_id
+
+
+class ReminderEngine:
+    def __init__(self, db: Database, notifier: Notifier):
+        self.db = db
+        self.notifier = notifier
+        self.paused_until: datetime | None = None
+
+    # ------------------------------------------------------------ 開機通知
+    def boot_summary(self, now: datetime) -> str | None:
+        """所有等級的備忘錄都有開機通知：合併成一則摘要，外加今天的日程。"""
+        memos = self.db.items(kind="memo", done=False)
+        counts = {OVERDUE: 0, LIMIT: 0, URGENT: 0, "normal": 0}
+        ranked = []
+        for m in memos:
+            lv = memo_level(m["due"], now, m["pinned"])
+            counts[lv] += 1
+            ranked.append((["overdue", "limit", "urgent", "normal"].index(lv), m["due"] or datetime.max, m))
+        today = [c for c in self.db.items(kind="cal", done=False)
+                 if c["due"] and c["due"].date() == now.date()]
+        if not memos and not today:
+            return None
+
+        parts = [f"{LEVEL_NAMES[k]} {v}" for k, v in counts.items() if v]
+        lines = []
+        if parts:
+            lines.append("・".join(parts))
+        ranked.sort(key=lambda r: (r[0], r[1]))
+        for _, _, m in ranked[:2]:
+            lines.append(f"〈{m['title']}〉" + (f" {human_left(m['due'], now)}" if m["due"] else ""))
+        for c in sorted(today, key=lambda c: c["due"]):
+            lines.append(f"今日 {c['due']:%H:%M} {c['title']}")
+        msg = "\n".join(lines)
+        self.notifier.send("月已升起 · 今日戰況", msg, loud=counts[LIMIT] + counts[OVERDUE] > 0)
+        return msg
+
+    # ------------------------------------------------------------ 定時檢查
+    def tick(self, now: datetime) -> list[tuple[int, str]]:
+        """檢查所有該發的提醒。回傳本次送出的 (item_id, key)。"""
+        if self.paused_until and now < self.paused_until:
+            return []
+        sent: list[tuple[int, str]] = []
+        for m in self.db.items(kind="memo", done=False):
+            sent += self._memo(m, now)
+        for c in self.db.items(kind="cal", done=False):
+            sent += self._cal(c, now)
+        return sent
+
+    def _fire(self, item_id: int, key: str, now: datetime, title: str, msg: str,
+              loud: bool = False) -> list[tuple[int, str]]:
+        self.notifier.send(title, msg, loud=loud)
+        self.db.mark_notified(item_id, key, now)
+        return [(item_id, key)]
+
+    def _memo(self, m: dict, now: datetime) -> list[tuple[int, str]]:
+        iid, title, due, created = m["id"], m["title"], m["due"], m["created_at"]
+        lv = memo_level(due, now, m["pinned"])
+        out: list[tuple[int, str]] = []
+
+        # 升級通知：普通 → 急件 → 限時（新增時就已經是這個等級的，不另外通知）
+        if lv in (URGENT, LIMIT):
+            key = f"level:{lv}"
+            if not self.db.was_notified(iid, key):
+                since = level_since(due, lv) if (due and not m["pinned"]) else created
+                if since and since > created:
+                    out += self._fire(iid, key, now, f"升級為{LEVEL_NAMES[lv]}",
+                                      f"〈{title}〉{human_left(due, now) if due else ''}",
+                                      loud=lv == LIMIT)
+                else:
+                    self.db.mark_notified(iid, key, now)
+
+        # 限時：每 2 小時射一支箭（從變成限時的那一刻起算，只補最新的一支）
+        if lv == LIMIT:
+            start = max(created, due - LIMIT_WINDOW) if (due and not m["pinned"]) else created
+            n = int((now - start) / LIMIT_REPEAT)
+            key = f"every2h:{n}"
+            if n >= 1 and (iid, "level:limit") in out:     # 剛發過「升級為限時」，這一支先不射
+                self.db.mark_notified(iid, key, now)
+            elif n >= 1 and not self.db.was_notified(iid, key):
+                left = human_left(due, now) if due else "尚未設定期限"
+                out += self._fire(iid, key, now, f"第 {n} 支箭 · 再提醒",
+                                  f"〈{title}〉{left}", loud=True)
+
+        # 逾期：只通知一次
+        if lv == OVERDUE and not self.db.was_notified(iid, "overdue"):
+            out += self._fire(iid, "overdue", now, "逾期了", f"〈{title}〉{human_left(due, now)}",
+                              loud=True)
+        return out
+
+    def _cal(self, c: dict, now: datetime) -> list[tuple[int, str]]:
+        """行事曆：前一週、前三天、前一天各提醒一次；錯過的只補最近的那一次。"""
+        iid, due, created = c["id"], c["due"], c["created_at"]
+        if not due or now >= due:
+            return []
+        latest = None
+        for off in CAL_OFFSETS:                     # 7 → 3 → 1，越後面越接近
+            point = due - off
+            if now >= point:
+                latest = (off, point)
+        if latest is None:
+            return []
+        off, point = latest
+        days = off.days
+        key = f"cal:{days}"
+        if self.db.was_notified(iid, key):
+            return []
+        # 比它更早的提醒點一併標記，避免之後又補發
+        for older in CAL_OFFSETS:
+            if older > off:
+                self.db.mark_notified(iid, f"cal:{older.days}", now)
+        if point < created - timedelta(minutes=1):  # 新增時就已經過了這個提醒點
+            self.db.mark_notified(iid, key, now)
+            return []
+        tag = "✿ 特殊日程" if c["cal_level"] == CAL_SPECIAL else "日程提醒"
+        return self._fire(iid, key, now, f"{tag} · {CAL_OFFSET_NAMES[days]}",
+                          f"〈{c['title']}〉{due:%m/%d %H:%M}")
+</file>
+
+<file path="fonts\README.txt">
+把 Playfair Display、Noto Serif TC、Noto Sans TC 的 .ttf / .otf 放在這裡，啟動時會自動載入。
+沒有也可以，會改用 Windows 內建字型。
+
+</file>
+
+<file path="main.py">
+"""輝夜備忘 — 便利貼式的備忘錄 / 行事曆。
+
+    python main.py              一般啟動（關閉視窗會縮到系統匣，繼續在背景提醒）
+    python main.py --remind-once
+                                不開介面，只檢查一次提醒就結束（給 Windows 工作排程器用）
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from core.db import Database
+from core.notifier import Notifier
+from core.reminder import ReminderEngine
+
+HERE = Path(__file__).resolve().parent
+INSTANCE_KEY = "KaguyaMemo-single-instance"
+
+
+def remind_once(data: Path) -> int:
+    """工作排程器模式：不需要 Qt 介面。"""
+    db = Database(data / "kaguya.db")
+    notifier = Notifier(icon_path=str((data / "icon.png").resolve()) if (data / "icon.png").exists() else "")
+    engine = ReminderEngine(db, notifier)
+    sent = engine.tick(datetime.now())
+    print(f"送出 {len(sent)} 則提醒")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="輝夜備忘")
+    parser.add_argument("--remind-once", action="store_true", help="只檢查一次提醒就結束")
+    args = parser.parse_args()
+
+    from app.system import data_dir
+    data = data_dir()
+    if args.remind_once:
+        return remind_once(data)
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtGui import QAction, QFont, QFontDatabase
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from PySide6.QtQml import QQmlApplicationEngine
+    from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+    from app.backend import Backend
+    from app.system import app_icon, save_icon_png
+    from app.theme import Theme
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("輝夜備忘")
+    app.setOrganizationName("KaguyaMemo")
+    app.setQuitOnLastWindowClosed(False)        # 關掉視窗 ≠ 結束程式
+    app.setWindowIcon(app_icon())
+
+    # ---- 只允許開一個：第二次啟動時，叫第一個把視窗叫出來 ----
+    probe = QLocalSocket()
+    probe.connectToServer(INSTANCE_KEY)
+    if probe.waitForConnected(300):
+        probe.write(b"show")
+        probe.waitForBytesWritten(300)
+        return 0
+    QLocalServer.removeServer(INSTANCE_KEY)
+    server = QLocalServer()
+    server.listen(INSTANCE_KEY)
+
+    # fonts/ 裡的字型（Playfair Display、Noto…）要在建立 Theme 之前載入，Theme 才挑得到
+    for f in sorted((HERE / "fonts").glob("*")):
+        if f.suffix.lower() in (".ttf", ".otf", ".ttc"):
+            QFontDatabase.addApplicationFont(str(f))
+
+    db = Database(data / "kaguya.db")
+    notifier = Notifier(icon_path=save_icon_png(data / "icon.png"))
+    engine = ReminderEngine(db, notifier)
+    theme = Theme(db.setting("mode", "ice"))
+    app.setFont(QFont(theme.c["sans"], 10))       # 一般文字預設字型
+    backend = Backend(db, engine, theme, data)
+
+    qml = QQmlApplicationEngine()
+    qml.rootContext().setContextProperty("Backend", backend)
+    qml.rootContext().setContextProperty("Theme", theme)
+    qml.load(str(HERE / "qml" / "Main.qml"))
+    if not qml.rootObjects():
+        print("QML 載入失敗")
+        return 1
+    win = qml.rootObjects()[0]
+
+    def show_window(page: int = -1):
+        if page >= 0:
+            backend.showPage.emit(page)
+        win.showNormal()                        # show() 不會把縮小到工作列的視窗還原
+        win.raise_()
+        win.requestActivate()
+
+    def on_new_connection():
+        sock = server.nextPendingConnection()
+        sock.readyRead.connect(lambda: show_window())
+
+    server.newConnection.connect(on_new_connection)
+
+    # ---- 系統匣 ----
+    tray = QSystemTrayIcon(app_icon(), app)
+    tray.setToolTip("輝夜備忘")
+    menu = QMenu()
+    for text, fn in [
+        ("顯示便利貼", lambda: show_window()),
+        ("新增一則", lambda: show_window(5)),
+        (None, None),
+        ("暫停提醒 1 小時", lambda: backend.pauseReminders(60)),
+        ("切換模式（冰輝夜 / 小輝夜）", backend.toggleMode),
+        (None, None),
+        ("結束", app.quit),
+    ]:
+        if text is None:
+            menu.addSeparator()
+            continue
+        act = QAction(text, menu)
+        act.triggered.connect(fn)
+        menu.addAction(act)
+    tray.setContextMenu(menu)
+    tray.activated.connect(
+        lambda reason: show_window() if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None)
+    tray.show()
+
+    # ---- 開機通知 + 補發錯過的提醒（稍等一下，讓視窗先出來）----
+    def on_boot():
+        now = datetime.now()
+        engine.boot_summary(now)
+        engine.tick(now)
+
+    QTimer.singleShot(1500, on_boot)
+
+    code = app.exec()
+    server.close()
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
+
+</file>
+
+<file path="qml\Main.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "components"
+import "pages"
+
+// 輝夜備忘：440 × 680 的便利貼視窗
+ApplicationWindow {
+    id: win
+    width: 440
+    height: 680
+    minimumWidth: 440
+    maximumWidth: 440
+    minimumHeight: 560
+    visible: true
+    title: "輝夜備忘"
+    color: "transparent"
+    opacity: Backend.opacity
+    flags: Qt.Window | Qt.FramelessWindowHint | (Backend.topmost ? Qt.WindowStaysOnTopHint : 0)
+
+    // 0 本日の勝敗　1 行事曆　2 備忘錄　3 備忘錄の敗北　4 個人化　5 新增一則
+    property int page: 0
+    function go(p) {
+        page = p                    // 直接換頁，不播過場動畫
+    }
+
+    onClosing: (close) => {          // ✕ = 收到系統匣，不結束
+        close.accepted = false
+        win.hide()
+    }
+
+    Shortcut { sequence: "Ctrl+N"; onActivated: { addPage.reset(); win.go(5) } }
+
+    Connections {
+        target: Backend
+        function onUndoable(msg, action, id) { toast.show(msg, action, id) }
+        function onShowPage(p) {
+            if (p === 5) addPage.reset()
+            win.page = p
+        }
+    }
+
+    Item {
+        id: frame
+        anchors.fill: parent
+        clip: true
+
+        Background { anchors.fill: parent }        // 冰輝夜 / 小輝夜 的背景（交叉淡入淡出）
+
+        RowLayout {
+            anchors.fill: parent
+            spacing: 0
+
+            Rail {
+                Layout.preferredWidth: 72
+                Layout.fillHeight: true
+                current: win.page
+                onNavigate: (p) => win.go(p)
+            }
+
+            Item {
+                id: content
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+
+                TitleBar {
+                    id: titleBar
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
+
+                StackLayout {
+                    anchors.top: titleBar.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    currentIndex: win.page
+
+                    TodayPage { onAddRequested: { addPage.reset(); win.go(5) } }
+                    CalendarPage { onAddOn: (d) => { addPage.reset(d, "cal"); win.go(5) } }
+                    MemoPage { onAddRequested: { addPage.reset(); win.go(5) } }
+                    DonePage {}
+                    PersonalPage {}
+                    AddPage {
+                        id: addPage
+                        onSaved: (k) => win.go(k === "memo" ? 0 : 2)
+                        onCancelled: win.go(0)
+                    }
+                }
+
+                Toast { id: toast }
+            }
+        }
+
+        Rectangle {                                 // 視窗外框
+            anchors.fill: parent
+            color: "transparent"
+            border.color: Theme.c.railLine
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\AddButton.qml">
+import QtQuick
+
+// ＋ 新增（像一張往右歪的紅牌）
+Item {
+    id: root
+    property string text: "＋ 新增"
+    signal clicked()
+    implicitWidth: label.implicitWidth + 22
+    implicitHeight: 28
+    rotation: 3
+    Accessible.role: Accessible.Button
+    Accessible.name: "新增一則"
+
+    Rectangle { x: 2; y: 2; width: parent.width; height: parent.height; radius: 4; color: Theme.c.btnShadow }
+    Rectangle {
+        anchors.fill: parent
+        radius: 4
+        color: Theme.c.btn
+        Behavior on color { ColorAnimation { duration: 300 } }
+        Text { id: label; anchors.centerIn: parent; text: root.text; font.pixelSize: 12; font.bold: true; color: Theme.c.btnInk }
+    }
+    MouseArea {
+        id: ma
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.clicked()
+    }
+    scale: ma.pressed ? 0.92 : (ma.containsMouse ? 1.05 : 1)
+    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutBack } }
+}
+
+</file>
+
+<file path="qml\components\Background.qml">
+import QtQuick
+import QtQuick.Shapes
+
+// 整個視窗的背景。兩種模式交叉淡入淡出。
+//   冰輝夜：黑紅斜條紋 + 會呼吸的紅線節點 + 飄著的一張牌 + 棋盤地板
+//   小輝夜：粉橘夕陽 + 上下飄的光澤紅氣球 + 愛心氣球 + 欄杆
+Item {
+    id: root
+    property real railWidth: 72
+
+    // ---------------------------------------------------------- 冰輝夜
+    Item {
+        id: night
+        anchors.fill: parent
+        opacity: Theme.c.dark ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 500 } }
+
+        Canvas {        // 斜條紋
+            anchors.fill: parent
+            onWidthChanged: requestPaint()
+            onPaint: {
+                var ctx = getContext("2d")
+                ctx.reset()
+                ctx.fillStyle = "#1A0D12"
+                ctx.fillRect(0, 0, width, height)
+                ctx.save()
+                ctx.translate(width / 2, height / 2)
+                ctx.rotate(-55 * Math.PI / 180)
+                ctx.fillStyle = "#25101A"
+                var span = Math.max(width, height) * 1.5
+                for (var x = -span; x < span; x += 92)
+                    ctx.fillRect(x, -span, 46, span * 2)
+                ctx.restore()
+            }
+        }
+        Shape {         // 紅線
+            anchors.fill: parent
+            opacity: 0.5
+            ShapePath {
+                strokeColor: "#C4283C"; strokeWidth: 1; fillColor: "transparent"
+                PathSvg { path: "M72 130 L250 40 L440 160 M120 680 L300 480 L440 530 M250 40 L370 310 L300 480" }
+            }
+        }
+        Repeater {      // 節點，輪流呼吸
+            model: [Qt.point(250, 40), Qt.point(370, 310), Qt.point(300, 480)]
+            Rectangle {
+                x: modelData.x - 4; y: modelData.y - 4
+                width: 8; height: 8; radius: 4
+                color: "#E0303F"
+                SequentialAnimation on opacity {
+                    loops: Animation.Infinite
+                    running: night.visible
+                    PauseAnimation { duration: index * 700 }
+                    NumberAnimation { to: 0.35; duration: 1200; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 1; duration: 1200; easing.type: Easing.InOutSine }
+                }
+            }
+        }
+        Item {          // 飄著的 K♥
+            x: 380; y: 28
+            width: 40; height: 56
+            opacity: 0.85
+            SequentialAnimation on rotation {
+                loops: Animation.Infinite
+                running: night.visible
+                NumberAnimation { from: 14; to: 22; duration: 3200; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 22; to: 14; duration: 3200; easing.type: Easing.InOutSine }
+            }
+            Rectangle { anchors.fill: parent; radius: 5; color: "#F5F0E6" }
+            Text { x: 6; y: 2; text: "K"; font.family: Theme.c.display; font.weight: Font.Black; font.pixelSize: 13; color: "#8C1C2B" }
+            Suit { x: 12; y: 22; width: 17; height: 17; suit: "heart"; color: "#C4283C" }
+        }
+        Checker {       // 棋盤地板
+            x: root.railWidth
+            width: root.width - root.railWidth
+            height: 46
+            anchors.bottom: parent.bottom
+            opacity: 0.5
+        }
+    }
+
+    // ---------------------------------------------------------- 小輝夜
+    Item {
+        id: sunset
+        anchors.fill: parent
+        opacity: Theme.c.dark ? 0 : 1
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 500 } }
+
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#E7869C" }
+                GradientStop { position: 0.40; color: "#F2AEB7" }
+                GradientStop { position: 0.78; color: "#F8D3BE" }
+                GradientStop { position: 1.0; color: "#FBE3C2" }
+            }
+        }
+        Shape {         // 欄杆
+            anchors.fill: parent
+            opacity: 0.25
+            ShapePath {
+                strokeColor: "#3A2330"; strokeWidth: 3; fillColor: "transparent"
+                PathSvg { path: "M72 620 L440 530 M72 660 L440 570" }
+            }
+        }
+
+        component Balloon: Item {
+            id: bal
+            property real size: 90
+            property real baseY: 0
+            property int period: 4000
+            property real stringLength: 0
+            width: size; height: size
+            y: baseY
+            SequentialAnimation on y {
+                loops: Animation.Infinite
+                running: sunset.visible
+                NumberAnimation { from: bal.baseY; to: bal.baseY - 10; duration: bal.period; easing.type: Easing.InOutSine }
+                NumberAnimation { from: bal.baseY - 10; to: bal.baseY; duration: bal.period; easing.type: Easing.InOutSine }
+            }
+            Rectangle {   // 細繩
+                visible: bal.stringLength > 0
+                x: bal.size / 2; y: bal.size - 2
+                width: 1.2; height: bal.stringLength
+                color: "#CCFFFFFF"
+            }
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: "transparent"
+                    fillGradient: RadialGradient {
+                        centerX: bal.size * 0.35; centerY: bal.size * 0.3; centerRadius: bal.size * 0.75
+                        focalX: bal.size * 0.35; focalY: bal.size * 0.3
+                        GradientStop { position: 0.0; color: "#FFE2E2" }
+                        GradientStop { position: 0.10; color: "#F26A74" }
+                        GradientStop { position: 0.45; color: "#E8424F" }
+                        GradientStop { position: 1.0; color: "#A3121F" }
+                    }
+                    PathAngleArc { centerX: bal.size / 2; centerY: bal.size / 2; radiusX: bal.size / 2; radiusY: bal.size / 2; startAngle: 0; sweepAngle: 360 }
+                }
+            }
+        }
+
+        Balloon { x: 340; baseY: -36; size: 110; period: 4200; opacity: 0.85 }
+        Balloon { x: 392; baseY: 300; size: 84; period: 3600; stringLength: 120; opacity: 0.8 }
+        Item {          // 愛心氣球
+            x: 330; y: 556
+            width: 64; height: 60
+            rotation: -14
+            SequentialAnimation on y {
+                loops: Animation.Infinite
+                running: sunset.visible
+                NumberAnimation { from: 556; to: 546; duration: 3000; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 546; to: 556; duration: 3000; easing.type: Easing.InOutSine }
+            }
+            Suit { anchors.fill: parent; suit: "heart"; color: "#D92B3A" }
+            Rectangle { x: 13; y: 12; width: 12; height: 7; radius: 4; rotation: -30; color: "#D9FFE6E6" }
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\BambooLine.qml">
+import QtQuick
+
+// 竹節分隔線
+Row {
+    id: root
+    property int nodes: 2
+    property color stem: Theme.c.bamboo
+    property color node: Theme.c.bambooNode
+    height: 8
+    spacing: 0
+    Repeater {
+        model: root.nodes * 2 + 1
+        Rectangle {
+            readonly property bool isNode: index % 2 === 1
+            width: isNode ? 3 : (root.width - root.nodes * 3) / (root.nodes + 1)
+            height: isNode ? 8 : 2
+            radius: isNode ? 1.5 : 0
+            anchors.verticalCenter: parent.verticalCenter
+            color: isNode ? root.node : root.stem
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\CardBase.qml">
+import QtQuick
+
+// 一張牌的底：冰輝夜用「硬陰影」（往右下錯開的實色塊），小輝夜用「柔和陰影」
+Item {
+    id: root
+    default property alias content: face.data
+    property color color: Theme.c.card
+    property real radius: 7
+    property bool hard: Theme.c.hardShadow
+    property color shadowColor: Theme.c.shadow
+    property real dx: 3
+    property real dy: 4
+    property alias borderColor: face.border.color
+    property alias borderWidth: face.border.width
+
+    Rectangle {
+        visible: root.hard
+        x: root.dx; y: root.dy
+        width: root.width; height: root.height
+        radius: root.radius
+        color: root.shadowColor
+    }
+    Rectangle {
+        visible: !root.hard
+        x: -2; y: 6
+        width: root.width + 4; height: root.height + 1
+        radius: root.radius + 3
+        color: root.shadowColor
+        opacity: 0.45
+    }
+    Rectangle {
+        visible: !root.hard
+        x: 0; y: 2
+        width: root.width; height: root.height
+        radius: root.radius
+        color: root.shadowColor
+        opacity: 0.55
+    }
+    Rectangle {
+        id: face
+        anchors.fill: parent
+        radius: root.radius
+        color: root.color
+        border.width: 0
+        border.color: "transparent"
+        Behavior on color { ColorAnimation { duration: 300 } }
+    }
+}
+
+</file>
+
+<file path="qml\components\Checker.qml">
+import QtQuick
+
+// 黑紅棋盤（地板、牌背）
+Canvas {
+    id: root
+    property real cell: 11.5
+    property color colorA: "#8C1C2B"
+    property color colorB: "#120A0D"
+    onColorAChanged: requestPaint()
+    onColorBChanged: requestPaint()
+    onWidthChanged: requestPaint()
+    onHeightChanged: requestPaint()
+    onPaint: {
+        var ctx = getContext("2d")
+        ctx.reset()
+        ctx.fillStyle = colorB
+        ctx.fillRect(0, 0, width, height)
+        ctx.fillStyle = colorA
+        for (var y = 0, r = 0; y < height; y += cell, r++)
+            for (var x = (r % 2) * cell; x < width; x += cell * 2)
+                ctx.fillRect(x, y, cell, cell)
+    }
+}
+
+</file>
+
+<file path="qml\components\HeartCheck.qml">
+import QtQuick
+
+// 打勾欄 = 愛心。點一下填滿並「噗」地彈一下
+Item {
+    id: root
+    property bool checked: false
+    property string label: ""
+    property real size: 24
+    signal clicked()
+    implicitWidth: size + 8
+    implicitHeight: size + 8
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: label
+    Accessible.checked: checked
+
+    Suit {
+        id: heart
+        anchors.centerIn: parent
+        width: root.size; height: root.size
+        suit: "heart"
+        color: root.checked ? Theme.c.red : (ma.containsMouse ? "#33C4283C" : "transparent")
+        stroke: Theme.c.red
+        strokeWidth: 1.8
+        Behavior on color { ColorAnimation { duration: 150 } }
+    }
+    MouseArea {
+        id: ma
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: { pop.restart(); root.clicked() }
+    }
+    SequentialAnimation {
+        id: pop
+        NumberAnimation { target: heart; property: "scale"; to: 1.35; duration: 110; easing.type: Easing.OutQuad }
+        NumberAnimation { target: heart; property: "scale"; to: 1.0; duration: 200; easing.type: Easing.OutBack }
+    }
+}
+
+</file>
+
+<file path="qml\components\Icon.qml">
+import QtQuick
+
+// 線條圖示（20×20 座標系），顏色跟著主題重畫
+Canvas {
+    id: root
+    property string name: "target"
+    property color color: "white"
+    property real stroke: 1.5
+    implicitWidth: 20
+    implicitHeight: 20
+    antialiasing: true
+    onColorChanged: requestPaint()
+    onNameChanged: requestPaint()
+    onWidthChanged: requestPaint()
+
+    onPaint: {
+        var ctx = getContext("2d")
+        ctx.reset()
+        var s = Math.min(width, height) / 20
+        ctx.scale(s, s)
+        ctx.strokeStyle = root.color
+        ctx.fillStyle = root.color
+        ctx.lineWidth = root.stroke
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        function circle(x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke() }
+        function dot(x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill() }
+        function line(pts) {
+            ctx.beginPath(); ctx.moveTo(pts[0], pts[1])
+            for (var i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1])
+            ctx.stroke()
+        }
+        switch (root.name) {
+        case "target":       // 弓道的靶
+            circle(10, 10, 7.5); circle(10, 10, 4); dot(10, 10, 1.4); break
+        case "calendar":
+            ctx.beginPath(); ctx.rect(3, 4.5, 14, 12.5); ctx.stroke()
+            line([3, 8.5, 17, 8.5]); line([7, 2.5, 7, 6]); line([13, 2.5, 13, 6]); break
+        case "memo":         // 書籤
+            line([5, 3, 15, 3, 15, 17, 10, 13.5, 5, 17, 5, 3]); break
+        case "arrow":        // 箭
+            line([3, 17, 15, 5]); line([15, 5, 17.5, 2.5]); line([15, 5, 12.5, 3.5]); line([15, 5, 16.5, 7.5]); break
+        case "arrowFly":     // 往左飛的箭
+            line([19, 10, 2, 10]); line([2, 10, 6, 7]); line([2, 10, 6, 13])
+            line([19, 10, 16, 7]); line([19, 10, 16, 13]); line([16, 10, 13, 7]); line([16, 10, 13, 13]); break
+        case "crest":        // 個人化：家紋
+            circle(10, 10, 7.5); line([10, 2.5, 10, 17.5]); line([2.5, 10, 17.5, 10]); dot(10, 10, 3); break
+        case "plus":
+            line([10, 4, 10, 16]); line([4, 10, 16, 10]); break
+        case "minus":
+            line([4, 10, 16, 10]); break
+        case "close":
+            line([5, 5, 15, 15]); line([15, 5, 5, 15]); break
+        case "pin":
+            line([10, 17, 10, 4]); line([5, 9, 10, 4, 15, 9]); break
+        case "chevL":
+            line([12, 4, 6, 10, 12, 16]); break
+        case "chevR":
+            line([8, 4, 14, 10, 8, 16]); break
+        case "check":
+            line([4, 10.5, 8.5, 15, 16, 5.5]); break
+        case "clock":        // 行事曆：時鐘
+            circle(10, 10, 7.5); line([10, 5, 10, 10, 13.3, 11.7]); break
+        case "cardDiamond":  // 備忘錄：一張方塊牌
+            ctx.beginPath(); ctx.rect(4.5, 2.5, 11, 15); ctx.stroke()
+            ctx.beginPath(); ctx.moveTo(10, 7); ctx.lineTo(12.2, 10); ctx.lineTo(10, 13); ctx.lineTo(7.8, 10); ctx.closePath(); ctx.fill(); break
+        case "cardBack":     // 備忘錄の敗北：翻過來的牌
+            ctx.fillStyle = "#8C1C2B"; ctx.fillRect(4.5, 2.5, 11, 15)
+            ctx.beginPath(); ctx.rect(4.5, 2.5, 11, 15); ctx.stroke()
+            ctx.strokeStyle = "#120A0D"; ctx.lineWidth = 1
+            line([4.5, 7.5, 15.5, 7.5]); line([4.5, 12.5, 15.5, 12.5]); line([8.2, 2.5, 8.2, 17.5]); line([11.8, 2.5, 11.8, 17.5]); break
+        case "bow":          // 蝴蝶結（實心）
+            ctx.beginPath(); ctx.moveTo(10, 10); ctx.lineTo(2, 5); ctx.quadraticCurveTo(0, 10, 2, 15); ctx.closePath(); ctx.fill()
+            ctx.beginPath(); ctx.moveTo(10, 10); ctx.lineTo(18, 5); ctx.quadraticCurveTo(20, 10, 18, 15); ctx.closePath(); ctx.fill()
+            dot(10, 10, 2); break
+        case "bowOutline":   // 個人化：蝴蝶結（線條）
+            ctx.beginPath(); ctx.moveTo(10, 10); ctx.lineTo(2, 5); ctx.quadraticCurveTo(0, 10, 2, 15); ctx.closePath(); ctx.stroke()
+            ctx.beginPath(); ctx.moveTo(10, 10); ctx.lineTo(18, 5); ctx.quadraticCurveTo(20, 10, 18, 15); ctx.closePath(); ctx.stroke(); break
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\LevelTag.qml">
+import QtQuick
+
+// 等級標籤：備忘錄是方角、行事曆是圓角
+Rectangle {
+    id: root
+    property string level: "normal"
+    property string text: ""
+    property bool round: level === "plain" || level === "special"
+    width: 38
+    height: 20
+    radius: round ? height / 2 : 3
+    color: Theme.c[level] || Theme.c.normal
+    Text {
+        anchors.centerIn: parent
+        text: root.text
+        font.pixelSize: 11
+        font.bold: true
+        color: Theme.c[root.level + "Ink"] || "#F5F0E6"
+    }
+}
+
+</file>
+
+<file path="qml\components\MemoCard.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+// 本日の勝敗 的卡片
+//   打勾 → 一支箭從右邊飛進靶心 → 命中
+//   右鍵刪除 → 摺扇「啪」地收起
+//   逾期 → 蓋上「敗北」朱印
+Item {
+    id: card
+    property int itemId: -1
+    property string title: ""
+    property string level: "normal"
+    property string dueText: ""
+    property bool hasCheck: true
+    property bool busy: false
+
+    implicitHeight: 58
+    transformOrigin: Item.Bottom
+
+    function hit() {
+        if (busy) return
+        busy = true
+        hitAnim.start()
+    }
+    function fold() {
+        if (busy) return
+        busy = true
+        foldAnim.start()
+    }
+
+    Rectangle {
+        id: bg
+        anchors.fill: parent
+        radius: Theme.c.cardRadius
+        color: Theme.c[card.level + "Bg"]
+        border.width: 1
+        border.color: hover.hovered ? Theme.c[card.level] : Theme.c[card.level + "Line"]
+        Behavior on color { ColorAnimation { duration: 300 } }
+        Behavior on border.color { ColorAnimation { duration: Theme.c.anim } }
+        transform: Scale { id: fan; origin.x: 0; origin.y: bg.height / 2; xScale: 1 }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            spacing: 12
+
+            // 打勾欄 = 靶
+            Item {
+                id: box
+                visible: card.hasCheck
+                implicitWidth: 22
+                implicitHeight: 22
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: "完成 " + card.title
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Theme.c.mode === "cute" ? 11 : 4
+                    color: boxMa.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
+                    border.color: Theme.c[card.level]
+                    border.width: 2
+                }
+                Icon {
+                    id: rings
+                    anchors.centerIn: parent
+                    width: 22; height: 22
+                    name: "target"
+                    color: Theme.c[card.level + "Meta"]
+                    opacity: 0
+                    scale: 0.4
+                }
+                MouseArea {
+                    id: boxMa
+                    anchors.fill: parent
+                    anchors.margins: -6
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: card.hit()
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Text {
+                    Layout.fillWidth: true
+                    text: card.title
+                    elide: Text.ElideRight
+                    font.pixelSize: 14
+                    color: Theme.c.ink
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: card.dueText
+                    elide: Text.ElideRight
+                    font.pixelSize: 11
+                    color: Theme.c[card.level + "Meta"]
+                }
+            }
+
+            // 逾期印章
+            Rectangle {
+                visible: card.level === "overdue"
+                implicitWidth: 40
+                implicitHeight: 24
+                rotation: -12
+                radius: 3
+                color: "transparent"
+                border.color: "#E0485C"
+                border.width: 2
+                Text { anchors.centerIn: parent; text: "敗北"; color: "#E0485C"; font.family: Theme.c.serif; font.bold: true; font.pixelSize: 12 }
+                scale: visible ? 1 : 2
+                Behavior on scale { NumberAnimation { duration: 260; easing.type: Easing.OutBack } }
+            }
+        }
+
+        // 飛來的箭
+        Icon {
+            id: arrow
+            visible: false
+            width: 30; height: 30
+            y: (bg.height - height) / 2
+            name: "arrowFly"
+            stroke: 1.8
+            color: Theme.c.gold
+        }
+    }
+
+    HoverHandler { id: hover }
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        onTapped: menu.popup()
+    }
+    Menu {
+        id: menu
+        MenuItem { text: "完成（命中）"; onTriggered: card.hit() }
+        MenuItem { text: "刪除"; onTriggered: card.fold() }
+    }
+
+    SequentialAnimation {
+        id: hitAnim
+        ScriptAction { script: { arrow.x = bg.width; arrow.visible = true } }
+        NumberAnimation { target: arrow; property: "x"; to: 8; duration: 280; easing.type: Easing.InQuad }
+        ScriptAction { script: arrow.visible = false }
+        ParallelAnimation {
+            NumberAnimation { target: rings; property: "opacity"; to: 1; duration: 120 }
+            NumberAnimation { target: rings; property: "scale"; to: 1.3; duration: 220; easing.type: Easing.OutBack }
+        }
+        PauseAnimation { duration: 180 }
+        ScriptAction { script: Backend.complete(card.itemId) }
+    }
+
+    SequentialAnimation {
+        id: foldAnim
+        ParallelAnimation {
+            NumberAnimation { target: fan; property: "xScale"; to: 0.03; duration: 240; easing.type: Easing.InCubic }
+            NumberAnimation { target: bg; property: "opacity"; to: 0.3; duration: 240 }
+        }
+        ScriptAction { script: Backend.deleteItem(card.itemId) }
+    }
+}
+
+</file>
+
+<file path="qml\components\MemoRow.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+// 備忘錄頁的一列：備忘錄（紅黃藍）與行事曆（粉白）共用
+//   滑過「特殊日程」→ 害羞：泛起櫻色紅暈、輕輕抖兩下
+Item {
+    id: row
+    property int itemId: -1
+    property string kind: "memo"
+    property string title: ""
+    property string level: "normal"
+    property string tag: ""
+    property string whenText: ""
+    property bool hasCheck: false
+    readonly property bool special: kind === "cal" && level === "special"
+
+    implicitHeight: 40
+
+    Rectangle {
+        id: bg
+        anchors.fill: parent
+        radius: Theme.c.cardRadius
+        color: Theme.c.card
+        border.width: 1
+        border.color: hover.hovered ? (row.special ? Theme.c.sakura : Theme.c.line) : "transparent"
+        Behavior on color { ColorAnimation { duration: 300 } }
+        transform: Translate { id: shake; x: 0 }
+
+        // 紅暈
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            opacity: row.special && hover.hovered ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 260 } }
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: Qt.rgba(0.91, 0.63, 0.69, 0.40) }
+                GradientStop { position: 0.6; color: Qt.rgba(0.96, 0.76, 0.80, 0.10) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            spacing: 10
+            LevelTag { level: row.level; text: row.tag }
+            Text {
+                Layout.fillWidth: true
+                text: row.title
+                elide: Text.ElideRight
+                font.pixelSize: 14
+                color: Theme.c.ink
+            }
+            Text { text: row.whenText; font.pixelSize: 11; color: Theme.c.sub }
+            Rectangle {
+                visible: row.kind === "memo" && row.hasCheck
+                implicitWidth: 18
+                implicitHeight: 18
+                radius: Theme.c.mode === "cute" ? 9 : 3
+                color: checkMa.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+                border.color: Theme.c[row.level] || Theme.c.normal
+                border.width: 2
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: "完成 " + row.title
+                MouseArea {
+                    id: checkMa
+                    anchors.fill: parent
+                    anchors.margins: -6
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: doneAnim.start()
+                }
+            }
+        }
+    }
+
+    HoverHandler {
+        id: hover
+        onHoveredChanged: if (hovered && row.special) shy.restart()
+    }
+    TapHandler { acceptedButtons: Qt.RightButton; onTapped: menu.popup() }
+    Menu {
+        id: menu
+        MenuItem { text: "完成（命中）"; visible: row.kind === "memo"; height: visible ? implicitHeight : 0; onTriggered: doneAnim.start() }
+        MenuItem { text: "刪除"; onTriggered: Backend.deleteItem(row.itemId) }
+    }
+
+    SequentialAnimation {
+        id: shy
+        NumberAnimation { target: shake; property: "x"; to: -2; duration: 50 }
+        NumberAnimation { target: shake; property: "x"; to: 2; duration: 70 }
+        NumberAnimation { target: shake; property: "x"; to: -1.5; duration: 70 }
+        NumberAnimation { target: shake; property: "x"; to: 0; duration: 60 }
+    }
+    SequentialAnimation {
+        id: doneAnim
+        NumberAnimation { target: bg; property: "opacity"; to: 0.35; duration: 180 }
+        ScriptAction { script: Backend.complete(row.itemId) }
+    }
+}
+
+</file>
+
+<file path="qml\components\Moon.qml">
+import QtQuick
+
+// 月亮：phase 0 = 新月、0.5 = 半月、1 = 滿月
+Canvas {
+    id: root
+    property real phase: 0.35
+    property color color: "#C9A24D"
+    property color shadow: "#131317"
+    implicitWidth: 20
+    implicitHeight: 20
+    antialiasing: true
+    onPhaseChanged: requestPaint()
+    onColorChanged: requestPaint()
+    onShadowChanged: requestPaint()
+    Behavior on phase { NumberAnimation { duration: 600; easing.type: Easing.InOutQuad } }
+
+    onPaint: {
+        var ctx = getContext("2d")
+        ctx.reset()
+        var r = Math.min(width, height) / 2 - 1
+        var cx = width / 2, cy = height / 2
+        ctx.fillStyle = root.color
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill()
+        if (root.phase < 0.999) {
+            // 用一個偏移的圓「咬掉」一部分；phase 越大偏移越遠
+            var off = r * 2 * root.phase + r * 0.15
+            ctx.fillStyle = root.shadow
+            ctx.beginPath(); ctx.arc(cx + off, cy - r * 0.25 * (1 - root.phase), r * 0.95, 0, Math.PI * 2); ctx.fill()
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\PageHeader.qml">
+import QtQuick
+
+// 頁首：英文斜體小標 + 歪一點的大標題（帶錯位陰影）+ 斜彩帶
+Item {
+    id: root
+    property string eyebrow: ""
+    property string title: ""
+    property int titleSize: 30
+    implicitHeight: titleSize + 42
+
+    Ribbon {
+        x: Theme.c.dark ? -30 : -16
+        width: root.width + (Theme.c.dark ? 60 : 36)
+        y: Theme.c.ribbonTop + (root.titleSize - 30)
+        height: Theme.c.ribbonH
+        rotation: Theme.c.ribbonAngle
+        Behavior on y { NumberAnimation { duration: 300 } }
+        Behavior on height { NumberAnimation { duration: 300 } }
+        Behavior on rotation { NumberAnimation { duration: 300 } }
+    }
+    Text {
+        text: root.eyebrow
+        font.family: Theme.c.display
+        font.italic: true
+        font.weight: Font.Black
+        font.pixelSize: 13
+        font.letterSpacing: 3
+        color: Theme.c.accent
+    }
+    Item {
+        y: 18
+        width: titleText.implicitWidth + 4
+        height: titleText.implicitHeight
+        rotation: -3
+        transformOrigin: Item.Left
+        Text {
+            x: Theme.c.dark ? 3 : 2; y: Theme.c.dark ? 3 : 2
+            text: root.title
+            font: titleText.font
+            color: Theme.c.titleShadow
+        }
+        Text {
+            id: titleText
+            text: root.title
+            font.family: Theme.c.serif
+            font.weight: Font.Black
+            font.pixelSize: root.titleSize
+            font.letterSpacing: 2
+            color: Theme.c.ink
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\Pill.qml">
+import QtQuick
+import QtQuick.Layouts
+
+// 可選取的小牌（分頁、等級、快速日期）。選中時變成一張歪著的牌。
+Item {
+    id: root
+    property string text: ""
+    property bool checked: false
+    property string suit: ""             // 空字串 = 不顯示花色
+    property color suitColor: Theme.c.red
+    property bool small: false
+    property real tiltOn: -2
+    signal clicked()
+
+    implicitHeight: small ? 26 : 32
+    implicitWidth: row.implicitWidth + (small ? 16 : 22)
+    Accessible.role: Accessible.Button
+    Accessible.name: root.text
+    Accessible.checked: root.checked
+
+    Rectangle {          // 沒選中：細框
+        anchors.fill: parent
+        radius: small ? height / 2 : 5
+        color: ma.containsMouse && !root.checked ? (Theme.c.dark ? "#22F5F0E6" : "#33FFFFFF") : "transparent"
+        border.color: Theme.c.line
+        opacity: root.checked ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+    }
+    CardBase {           // 選中：一張牌
+        anchors.fill: parent
+        radius: 5
+        dx: 2; dy: 2
+        opacity: root.checked ? 1 : 0
+        rotation: root.checked ? root.tiltOn : 0
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+        Behavior on rotation { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
+    }
+    RowLayout {
+        id: row
+        anchors.centerIn: parent
+        spacing: 5
+        rotation: root.checked ? root.tiltOn : 0
+        Suit {
+            visible: root.suit !== ""
+            width: 11; height: 11
+            suit: root.suit || "heart"
+            color: root.suitColor
+        }
+        Text {
+            text: root.text
+            font.pixelSize: root.small ? 11 : 12
+            font.bold: true
+            color: root.checked ? Theme.c.cardInk : Theme.c.sub
+        }
+    }
+    MouseArea {
+        id: ma
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.clicked()
+    }
+    scale: ma.pressed ? 0.94 : 1
+    Behavior on scale { NumberAnimation { duration: 90 } }
+}
+
+</file>
+
+<file path="qml\components\PlayingCard.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+// 一則備忘錄 / 日程 = 一張撲克牌
+//   點愛心完成 → 愛心填滿、牌滑出去變淡 → 移到「備忘錄の敗北」
+//   右鍵刪除   → 牌翻面（看到棋盤牌背）後消失
+//   滑過       → 牌被拿起來一點；特殊日程會害羞（泛紅、抖兩下）
+//   逾期       → 蓋上「敗北」印章
+Item {
+    id: card
+    property int itemId: -1
+    property string kind: "memo"
+    property string title: ""
+    property string meta: ""
+    property string when: ""
+    property string rank: "Q"
+    property string suit: "spade"
+    property string level: "normal"
+    property bool hasCheck: true
+    property real tilt: 0
+    property bool compact: false
+    property bool busy: false
+    readonly property bool special: kind === "cal" && level === "special"
+    readonly property color ink: Theme.c["suit_" + level] || Theme.c.suit_normal
+
+    implicitHeight: compact ? 46 : 56
+    rotation: hover.hovered && !busy ? tilt * 0.3 : tilt
+    Behavior on rotation { NumberAnimation { duration: 160 } }
+
+    function hit() {
+        if (busy) return
+        busy = true
+        hitAnim.start()
+    }
+    function flipAway() {
+        if (busy) return
+        busy = true
+        flipAnim.start()
+    }
+
+    transform: [
+        Translate { id: slide; y: hover.hovered && !card.busy ? -2 : 0; Behavior on y { NumberAnimation { duration: 140 } } },
+        Translate { id: shake; x: 0 },
+        Rotation { id: flip; origin.x: card.width / 2; origin.y: card.height / 2; axis { x: 0; y: 1; z: 0 } angle: 0 }
+    ]
+
+    CardBase {
+        id: base
+        anchors.fill: parent
+        color: card.special ? Theme.c.specialCard : Theme.c.card
+
+        // 害羞紅暈
+        Rectangle {
+            anchors.fill: parent
+            radius: 7
+            opacity: card.special && hover.hovered ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 250 } }
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "#66E8A0B0" }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 6
+            anchors.rightMargin: 8
+            spacing: 10
+
+            // 左上角的點數與花色
+            ColumnLayout {
+                Layout.preferredWidth: 30
+                spacing: 0
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: card.rank
+                    font.family: Theme.c.display
+                    font.weight: Font.Black
+                    font.pixelSize: card.compact ? 17 : 19
+                    color: card.ink
+                }
+                Suit {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: card.compact ? 14 : 16
+                    Layout.preferredHeight: card.compact ? 14 : 16
+                    suit: card.suit
+                    color: card.ink
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 1
+                Text {
+                    Layout.fillWidth: true
+                    text: card.title
+                    elide: Text.ElideRight
+                    font.pixelSize: 14
+                    font.bold: true
+                    color: Theme.c.cardInk
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: card.meta
+                    elide: Text.ElideRight
+                    font.pixelSize: 11
+                    color: card.ink
+                }
+            }
+            Text {
+                visible: card.when !== ""
+                text: card.when
+                font.pixelSize: 11
+                font.bold: true
+                color: Theme.c.cardMuted
+            }
+            // 逾期印章
+            Rectangle {
+                visible: card.level === "overdue"
+                implicitWidth: 40; implicitHeight: 22
+                rotation: -12
+                radius: 3
+                color: "transparent"
+                border.color: Theme.c.stamp
+                border.width: 2
+                Text { anchors.centerIn: parent; text: "敗北"; font.family: Theme.c.serif; font.weight: Font.Black; font.pixelSize: 12; color: Theme.c.stamp }
+            }
+            HeartCheck {
+                id: heartBox
+                visible: card.kind === "memo" && card.hasCheck
+                size: card.compact ? 20 : 24
+                label: "完成 " + card.title
+                onClicked: card.hit()
+            }
+        }
+
+        // 特殊日程的條紋膠帶
+        Ribbon {
+            visible: card.special
+            width: 34; height: 9
+            x: parent.width - 26; y: 2
+            rotation: 35
+            shadow: false
+            stripes: [["#F27C95", 6], ["#FFFFFF", 2]]
+        }
+    }
+
+    // 翻面時看到的牌背
+    Rectangle {
+        id: back
+        anchors.fill: parent
+        radius: 7
+        visible: flip.angle > 90
+        color: Theme.c.ivory
+        Checker { anchors.fill: parent; anchors.margins: 3; cell: 8 }
+    }
+
+    HoverHandler { id: hover; onHoveredChanged: if (hovered && card.special) shy.restart() }
+    TapHandler { acceptedButtons: Qt.RightButton; onTapped: menu.popup() }
+    Menu {
+        id: menu
+        MenuItem { text: "完成（命中）"; enabled: card.kind === "memo"; onTriggered: card.hit() }
+        MenuItem { text: "刪除（翻牌）"; onTriggered: card.flipAway() }
+    }
+
+    SequentialAnimation {
+        id: shy
+        NumberAnimation { target: shake; property: "x"; to: -2; duration: 50 }
+        NumberAnimation { target: shake; property: "x"; to: 2; duration: 70 }
+        NumberAnimation { target: shake; property: "x"; to: 0; duration: 60 }
+    }
+    SequentialAnimation {
+        id: hitAnim
+        ScriptAction { script: heartBox.checked = true }
+        PauseAnimation { duration: 180 }
+        ParallelAnimation {
+            NumberAnimation { target: base; property: "x"; to: 18; duration: 220; easing.type: Easing.OutCubic }
+            NumberAnimation { target: base; property: "opacity"; to: 0.5; duration: 220 }
+        }
+        ScriptAction { script: Backend.complete(card.itemId) }
+    }
+    SequentialAnimation {
+        id: flipAnim
+        NumberAnimation { target: flip; property: "angle"; to: 180; duration: 360; easing.type: Easing.InOutCubic }
+        PauseAnimation { duration: 120 }
+        ScriptAction { script: Backend.deleteItem(card.itemId) }
+    }
+}
+
+</file>
+
+<file path="qml\components\Rail.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQuick.Shapes
+
+// 共用側欄（兩種模式都一樣）：黑底紅線、紅蝴蝶結、直書標題。
+// 目前所在的頁面像一張被抽出來、歪著的牌。
+Rectangle {
+    id: rail
+    property int current: 0
+    signal navigate(int page)
+
+    color: Theme.c.railBg
+    Rectangle { anchors.right: parent.right; width: 2; height: parent.height; color: Theme.c.railLine }
+
+    component NavCard: Item {
+        id: nc
+        property string label
+        property string icon
+        property bool active: false
+        signal clicked()
+        Layout.alignment: Qt.AlignHCenter
+        implicitWidth: 56
+        implicitHeight: 50
+        Accessible.role: Accessible.Button
+        Accessible.name: label
+
+        Rectangle {          // 紅色硬陰影
+            x: 3; y: 3; width: parent.width; height: parent.height; radius: 5
+            color: Theme.c.red
+            opacity: nc.active ? 1 : 0
+            rotation: bg.rotation
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+        }
+        Rectangle {
+            id: bg
+            anchors.fill: parent
+            radius: 5
+            color: nc.active ? Theme.c.railActive : (ma.containsMouse ? "#22F5F0E6" : "transparent")
+            rotation: nc.active ? -5 : 0
+            Behavior on rotation { NumberAnimation { duration: 220; easing.type: Easing.OutBack } }
+            Behavior on color { ColorAnimation { duration: 150 } }
+            Column {
+                anchors.centerIn: parent
+                spacing: 3
+                Item {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 18; height: 18
+                    Suit { anchors.fill: parent; visible: nc.icon === "heart"; suit: "heart"; color: nc.active ? Theme.c.red : Theme.c.railInk }
+                    Icon { anchors.fill: parent; visible: nc.icon !== "heart"; name: nc.icon; stroke: 1.5; color: nc.active ? Theme.c.red : Theme.c.railInk }
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: nc.label
+                    font.pixelSize: 10
+                    font.bold: nc.active
+                    color: nc.active ? "#1A0D12" : Theme.c.railInk
+                }
+            }
+        }
+        MouseArea {
+            id: ma
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: nc.clicked()
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.topMargin: 14
+        anchors.bottomMargin: 12
+        spacing: 8
+
+        // 大頭貼：沒上傳時是粉色虛線圓
+        Item {
+            Layout.alignment: Qt.AlignHCenter
+            implicitWidth: 44
+            implicitHeight: 44
+            Image {
+                anchors.fill: parent
+                source: Backend.avatarUrl
+                visible: Backend.avatarUrl !== ""
+                smooth: true
+                mipmap: true
+            }
+            Shape {
+                anchors.fill: parent
+                visible: Backend.avatarUrl === ""
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: Theme.c.pink; strokeWidth: 1.5; fillColor: "transparent"
+                    strokeStyle: ShapePath.DashLine; dashPattern: [2.5, 2.5]
+                    PathAngleArc { centerX: 22; centerY: 22; radiusX: 21; radiusY: 21; startAngle: 0; sweepAngle: 360 }
+                }
+            }
+            Icon { anchors.centerIn: parent; visible: Backend.avatarUrl === ""; name: "plus"; color: Theme.c.pink; width: 14; height: 14 }
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: rail.navigate(4)
+                ToolTip.visible: containsMouse
+                ToolTip.text: "大頭貼（到個人化上傳）"
+            }
+        }
+
+        Icon { Layout.alignment: Qt.AlignHCenter; Layout.topMargin: -6; Layout.bottomMargin: -6; width: 34; height: 34; name: "bow"; color: Theme.c.red }
+
+        Column {
+            Layout.alignment: Qt.AlignHCenter
+            spacing: 1
+            Repeater {
+                model: ["輝", "夜", "備", "忘"]
+                Text {
+                    width: 20
+                    horizontalAlignment: Text.AlignHCenter
+                    text: modelData
+                    font.family: Theme.c.serif
+                    font.pixelSize: 15
+                    font.weight: Font.Black
+                    color: Theme.c.ivory
+                }
+            }
+        }
+
+        Item { implicitHeight: 2 }
+        Repeater {
+            model: [
+                { label: "本日の勝敗", icon: "heart", page: 0 },
+                { label: "行事曆", icon: "clock", page: 1 },
+                { label: "備忘錄", icon: "cardDiamond", page: 2 },
+                { label: "備忘錄の敗北", icon: "cardBack", page: 3 }
+            ]
+            delegate: NavCard {
+                required property var modelData
+                label: modelData.label
+                icon: modelData.icon
+                active: rail.current === modelData.page || (modelData.page === 0 && rail.current === 5)
+                onClicked: rail.navigate(modelData.page)
+            }
+        }
+
+        Item { Layout.fillHeight: true }
+
+        // 月亮：切換 冰輝夜 / 小輝夜
+        Item {
+            Layout.alignment: Qt.AlignHCenter
+            implicitWidth: 58
+            implicitHeight: 44
+            Accessible.role: Accessible.Button
+            Accessible.name: "目前是" + Theme.c.modeName + "，按一下切換模式"
+            Column {
+                anchors.centerIn: parent
+                spacing: 3
+                Moon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 18; height: 18
+                    color: Theme.c.moon
+                    shadow: Theme.c.railBg
+                    phase: Backend.stats.remaining === 0 ? 1 : 0.3
+                    rotation: moonMa.pressed ? -40 : 0
+                    Behavior on rotation { NumberAnimation { duration: 220; easing.type: Easing.OutBack } }
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Theme.c.modeName
+                    font.pixelSize: 10
+                    color: Theme.c.moon
+                }
+            }
+            MouseArea {
+                id: moonMa
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: Backend.toggleMode()
+            }
+        }
+
+        NavCard {
+            label: "個人化"
+            icon: "bowOutline"
+            active: rail.current === 4
+            onClicked: rail.navigate(4)
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\Ribbon.qml">
+import QtQuick
+
+// 粉紅條紋彩帶。stripes = [[顏色, 寬度], ...] 依序重複
+Item {
+    id: root
+    property var stripes: Theme.c.dark
+        ? [["#F6A3B4", 14], ["#F7C9D3", 4], ["#F6A3B4", 14], ["#FFFFFF", 2]]
+        : [["#F27C95", 18], ["#FFD6DE", 3], ["#F27C95", 18], ["#FFFFFF", 2]]
+    property bool shadow: true
+    property real offset: 0          // 可做成緩緩流動
+
+    Rectangle {
+        visible: root.shadow
+        anchors.fill: parent
+        anchors.topMargin: 4
+        anchors.bottomMargin: -4
+        color: Theme.c.dark ? "#66000000" : "#408C1C2B"
+    }
+    Canvas {
+        id: cv
+        anchors.fill: parent
+        onWidthChanged: requestPaint()
+        Connections { target: root; function onStripesChanged() { cv.requestPaint() } function onOffsetChanged() { cv.requestPaint() } }
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.reset()
+            var total = 0
+            for (var i = 0; i < root.stripes.length; i++) total += root.stripes[i][1]
+            var x = -(root.offset % total)
+            while (x < width) {
+                for (var j = 0; j < root.stripes.length; j++) {
+                    ctx.fillStyle = root.stripes[j][0]
+                    ctx.fillRect(x, 0, root.stripes[j][1] + 0.5, height)
+                    x += root.stripes[j][1]
+                }
+            }
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\Shoji.qml">
+import QtQuick
+
+// 換頁動畫：兩張大牌背從左右兩側滑進來蓋住畫面 → 換頁 → 再滑開
+Item {
+    id: shoji
+    property int target: 0
+    signal switchNow(int page)
+    visible: anim.running
+    clip: true
+
+    function play(p) {
+        target = p
+        anim.restart()
+    }
+
+    component Door: Rectangle {
+        width: shoji.width / 2 + 2
+        height: shoji.height + 20
+        y: -10
+        radius: 8
+        color: Theme.c.ivory
+        Checker { anchors.fill: parent; anchors.margins: 6; cell: 14 }
+        Rectangle {        // 牌背中間的小愛心徽章
+            anchors.centerIn: parent
+            width: 34; height: 34; radius: 17
+            color: Theme.c.ivory
+            Suit { anchors.centerIn: parent; width: 18; height: 18; suit: "heart"; color: Theme.c.red }
+        }
+    }
+
+    Door { id: left; x: -width; rotation: 0 }
+    Door { id: right; x: shoji.width; rotation: 0 }
+
+    SequentialAnimation {
+        id: anim
+        ParallelAnimation {
+            NumberAnimation { target: left; property: "x"; from: -left.width; to: 0; duration: 140; easing.type: Easing.InCubic }
+            NumberAnimation { target: right; property: "x"; from: shoji.width; to: shoji.width / 2 - 2; duration: 140; easing.type: Easing.InCubic }
+            NumberAnimation { target: left; property: "rotation"; from: -8; to: 0; duration: 140 }
+            NumberAnimation { target: right; property: "rotation"; from: 8; to: 0; duration: 140 }
+        }
+        ScriptAction { script: shoji.switchNow(shoji.target) }
+        PauseAnimation { duration: 60 }
+        ParallelAnimation {
+            NumberAnimation { target: left; property: "x"; to: -left.width; duration: 180; easing.type: Easing.OutCubic }
+            NumberAnimation { target: right; property: "x"; to: shoji.width; duration: 180; easing.type: Easing.OutCubic }
+            NumberAnimation { target: left; property: "rotation"; to: 6; duration: 180 }
+            NumberAnimation { target: right; property: "rotation"; to: -6; duration: 180 }
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\Suit.qml">
+import QtQuick
+import QtQuick.Shapes
+
+// 撲克牌花色：heart ♥ / diamond ♦ / spade ♠ / club ♣（24×24 座標，向量繪製）
+Item {
+    id: root
+    property string suit: "heart"
+    property color color: "#C4283C"
+    property color stroke: "transparent"
+    property real strokeWidth: 0
+    implicitWidth: 14
+    implicitHeight: 14
+
+    readonly property var paths: ({
+        heart: "M12 21C5 15.5 2 12 2 8.2 2 5.3 4.3 3 7.1 3 9 3 10.9 4.1 12 5.8 13.1 4.1 15 3 16.9 3 19.7 3 22 5.3 22 8.2 22 12 19 15.5 12 21Z",
+        diamond: "M12 2L20 12L12 22L4 12Z",
+        spade: "M12 2C9 6.5 3 9.5 3 14 3 16.8 5.2 18.5 7.5 18.5 9.2 18.5 10.6 17.6 11.3 16.4 11 18.6 10 20.6 8.5 22H15.5C14 20.6 13 18.6 12.7 16.4 13.4 17.6 14.8 18.5 16.5 18.5 18.8 18.5 21 16.8 21 14 21 9.5 15 6.5 12 2Z",
+        club: "M12 2.5C9.7 2.5 7.8 4.4 7.8 6.7 7.8 7.3 7.9 7.8 8.1 8.3 7.6 8.1 7.1 8 6.6 8 4.3 8 2.4 9.9 2.4 12.2 2.4 14.5 4.3 16.4 6.6 16.4 8.2 16.4 9.6 15.5 10.4 14.2 10.3 17 9.4 19.6 7.8 21.5H16.2C14.6 19.6 13.7 17 13.6 14.2 14.4 15.5 15.8 16.4 17.4 16.4 19.7 16.4 21.6 14.5 21.6 12.2 21.6 9.9 19.7 8 17.4 8 16.9 8 16.4 8.1 15.9 8.3 16.1 7.8 16.2 7.3 16.2 6.7 16.2 4.4 14.3 2.5 12 2.5Z"
+    })
+
+    Shape {
+    anchors.fill: parent
+    preferredRendererType: Shape.CurveRenderer
+    ShapePath {
+        fillColor: root.color
+        strokeColor: root.stroke
+        strokeWidth: root.strokeWidth
+        scale: Qt.size(root.width / 24, root.height / 24)
+        PathSvg { path: root.paths[root.suit] || root.paths.heart }
+    }
+    }
+}
+
+</file>
+
+<file path="qml\components\TitleBar.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+// 便利貼頂端：拖曳區 + 置頂 / 縮小 / 關閉（關閉 = 縮到系統匣）
+Item {
+    id: bar
+    implicitHeight: 28
+
+    DragHandler {
+        target: null
+        onActiveChanged: if (active) bar.Window.window.startSystemMove()
+    }
+
+    component BarButton: Rectangle {
+        id: bb
+        property string icon
+        property color tint: Theme.c.faint
+        property string tip
+        signal clicked()
+        implicitWidth: 26
+        implicitHeight: 24
+        radius: 4
+        color: ma.containsMouse ? (Theme.c.dark ? "#33F5F0E6" : "#408C1C2B") : "transparent"
+        Accessible.role: Accessible.Button
+        Accessible.name: tip
+        Icon { anchors.centerIn: parent; width: 12; height: 12; stroke: 2; name: bb.icon; color: bb.tint }
+        MouseArea {
+            id: ma
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: bb.clicked()
+            ToolTip.visible: containsMouse
+            ToolTip.delay: 600
+            ToolTip.text: bb.tip
+        }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 16
+        anchors.rightMargin: 6
+        spacing: 2
+        Text { text: "⠿ 拖曳移動"; font.pixelSize: 11; color: Theme.c.faint }
+        Item { Layout.fillWidth: true }
+        BarButton {
+            icon: "pin"
+            tint: Backend.topmost ? Theme.c.red : Theme.c.faint
+            tip: Backend.topmost ? "取消置頂" : "永遠置頂"
+            onClicked: Backend.topmost = !Backend.topmost
+        }
+        BarButton { icon: "minus"; tip: "縮小"; onClicked: bar.Window.window.showMinimized() }
+        BarButton { icon: "close"; tip: "收到系統匣（繼續提醒）"; onClicked: bar.Window.window.close() }
+    }
+}
+
+</file>
+
+<file path="qml\components\Toast.qml">
+import QtQuick
+import QtQuick.Layouts
+
+// 底部的「復原」提示：一張從下面滑上來的牌，5 秒後收起
+Item {
+    id: toast
+    property string action: ""
+    property int itemId: -1
+    property alias message: label.text
+
+    function show(msg, act, id) {
+        message = msg
+        action = act
+        itemId = id
+        hideTimer.restart()
+        state = "shown"
+    }
+
+    width: parent ? parent.width - 32 : 300
+    height: 40
+    anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
+    y: parent ? parent.height + 10 : 0
+    rotation: -1.5
+    opacity: 0
+    state: "hidden"
+    states: [
+        State { name: "shown"; PropertyChanges { toast.y: toast.parent.height - toast.height - 16; toast.opacity: 1 } }
+    ]
+    transitions: Transition {
+        NumberAnimation { properties: "y,opacity"; duration: 260; easing.type: Easing.OutBack }
+    }
+
+    Timer { id: hideTimer; interval: 5000; onTriggered: toast.state = "hidden" }
+
+    CardBase {
+        anchors.fill: parent
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 6
+            spacing: 8
+            Suit { width: 14; height: 14; suit: toast.action === "delete" ? "spade" : "heart"; color: Theme.c.red }
+            Text {
+                id: label
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                color: Theme.c.cardInk
+                font.pixelSize: 13
+            }
+            Rectangle {
+                implicitWidth: 52
+                implicitHeight: 28
+                radius: 4
+                color: Theme.c.red
+                Accessible.role: Accessible.Button
+                Accessible.name: "復原"
+                Text { anchors.centerIn: parent; text: "復原"; color: "#FFFFFF"; font.bold: true; font.pixelSize: 13 }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        Backend.undo(toast.action, toast.itemId)
+                        toast.state = "hidden"
+                    }
+                }
+            }
+        }
+    }
+}
+
+</file>
+
+<file path="qml\components\Toggle.qml">
+import QtQuick
+
+// 開關：圓鈕是一顆白色愛心
+Item {
+    id: root
+    property bool checked: false
+    property string label: ""
+    signal toggled(bool value)
+    implicitWidth: 44
+    implicitHeight: 24
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: root.label
+    Accessible.checked: root.checked
+
+    Rectangle {
+        anchors.fill: parent
+        radius: height / 2
+        color: root.checked ? Theme.c.red : "#59808080"
+        Behavior on color { ColorAnimation { duration: 200 } }
+        Suit {
+            width: 16; height: 16
+            y: 4
+            x: root.checked ? parent.width - width - 4 : 4
+            suit: "heart"
+            color: root.checked ? "#FFFFFF" : Theme.c.ivory
+            Behavior on x { NumberAnimation { duration: 240; easing.type: Theme.c.bounce ? Easing.OutBack : Easing.OutCubic } }
+        }
+    }
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.toggled(!root.checked)
+    }
+}
+
+</file>
+
+<file path="qml\pages\AddPage.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "../components"
+
+// 新增一則（抽一張）：步驟 1 寫下來 → 2 備忘錄 / 行事曆 → 3 期限與等級 → 出牌
+Item {
+    id: add
+    signal saved(string kind)
+    signal cancelled()
+
+    property string kind: "memo"
+    property string pinned: ""            // "" = 依期限自動判斷
+    property string calLevel: "plain"
+    property bool hasCheck: true
+    property string error: ""
+    property var preview: Backend.previewLevel(dueField.text, pinned)
+    readonly property var cardName: ({ normal: "Q · 普通", urgent: "K · 急件", limit: "A · 限時", overdue: "A · 已逾期" })
+
+    function reset(dateText, presetKind) {
+        titleField.text = ""
+        kind = presetKind || "memo"
+        pinned = ""
+        calLevel = "plain"
+        hasCheck = true
+        error = ""
+        dueField.text = dateText || ""
+        titleField.forceActiveFocus()
+    }
+    function save() {
+        var err = Backend.addItem(kind, titleField.text, dueField.text, calLevel, pinned, hasCheck)
+        if (err) {
+            error = err
+            shakeErr.restart()
+            return
+        }
+        var k = kind
+        reset()
+        saved(k)
+    }
+
+    Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; enabled: add.visible; onActivated: add.save() }
+    Shortcut { sequence: "Escape"; enabled: add.visible; onActivated: add.cancelled() }
+
+    // 步驟標題：編號是一張小牌
+    component Step: RowLayout {
+        id: st
+        property string num
+        property string label
+        spacing: 7
+        CardBase {
+            implicitWidth: 18; implicitHeight: 24
+            radius: 3; dx: 2; dy: 2
+            rotation: -6
+            Text { anchors.centerIn: parent; text: st.num; font.family: Theme.c.display; font.weight: Font.Black; font.pixelSize: 14; color: Theme.c.red }
+        }
+        Text { text: st.label; font.pixelSize: 12; font.weight: Font.Black; color: Theme.c.accent }
+    }
+
+    // 「備忘錄 / 行事曆」兩張大牌：選中的那張抬起來、歪一下
+    component TypeCard: Item {
+        id: tc
+        property string key
+        property string label
+        property string desc
+        property string rank
+        property string suit
+        property color suitColor
+        property real tiltOn: -3
+        readonly property bool on: add.kind === key
+        Layout.fillWidth: true
+        implicitHeight: 60
+        opacity: on ? 1 : 0.62
+        rotation: on ? tiltOn : -tiltOn * 0.6
+        Behavior on rotation { NumberAnimation { duration: 260; easing.type: Easing.OutBack } }
+        Behavior on opacity { NumberAnimation { duration: 200 } }
+        transform: Translate { y: tc.on ? -4 : 0; Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutBack } } }
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: label
+        Accessible.checked: on
+        CardBase {
+            anchors.fill: parent
+            radius: 8
+            borderWidth: 2
+            borderColor: tc.on ? Theme.c.red : "transparent"
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                spacing: 10
+                ColumnLayout {
+                    spacing: 0
+                    Text { Layout.alignment: Qt.AlignHCenter; text: tc.rank; font.family: Theme.c.display; font.weight: Font.Black; font.pixelSize: 18; color: tc.suitColor }
+                    Suit { Layout.alignment: Qt.AlignHCenter; width: 12; height: 12; suit: tc.suit; color: tc.suitColor }
+                }
+                ColumnLayout {
+                    spacing: 0
+                    Text { text: tc.label; font.family: Theme.c.serif; font.weight: Font.Black; font.pixelSize: 17; color: Theme.c.cardInk }
+                    Text { text: tc.desc; font.pixelSize: 11; color: Theme.c.cardMuted }
+                }
+            }
+        }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { add.kind = tc.key; add.error = "" } }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        anchors.bottomMargin: 16
+        spacing: 9
+
+        PageHeader {
+            Layout.fillWidth: true
+            eyebrow: "DRAW A CARD · 抽一張"
+            title: "新增一則"
+            Item {                     // ‹ 返回（一張小牌，蓋在背景的飄牌上面也看得到）
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                y: 2
+                width: 54; height: 24
+                rotation: 4
+                Accessible.role: Accessible.Button
+                Accessible.name: "返回"
+                CardBase {
+                    anchors.fill: parent
+                    radius: 4; dx: 2; dy: 2
+                    Text { anchors.centerIn: parent; text: "‹ 返回"; font.pixelSize: 12; font.bold: true; color: Theme.c.cardInk }
+                }
+                MouseArea { id: backMa; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: add.cancelled() }
+                scale: backMa.pressed ? 0.92 : 1
+            }
+        }
+
+        Step { num: "1"; label: "寫下來" }
+        CardBase {
+            Layout.fillWidth: true
+            Layout.rightMargin: 4
+            implicitHeight: 58
+            rotation: -0.6
+            TextArea {
+                id: titleField
+                anchors.fill: parent
+                placeholderText: "要記下什麼？"
+                placeholderTextColor: "#8A7A7E"
+                wrapMode: TextEdit.Wrap
+                font.pixelSize: 15
+                color: Theme.c.cardInk
+                background: null
+                Accessible.name: "內容"
+            }
+        }
+
+        Step { num: "2"; label: "這是什麼？" }
+        RowLayout {
+            spacing: 12
+            TypeCard { key: "memo"; label: "備忘錄"; desc: "待辦 · 點愛心完成"; rank: "A"; suit: "heart"; suitColor: Theme.c.suit_limit; tiltOn: -3 }
+            TypeCard { key: "cal"; label: "行事曆"; desc: "某天某時"; rank: "14"; suit: "club"; suitColor: Theme.c.suit_plain; tiltOn: 3 }
+        }
+
+        Step { num: "3"; label: add.kind === "memo" ? "期限與等級" : "日期與種類" }
+        RowLayout {
+            spacing: 5
+            TextField {
+                id: dueField
+                Layout.fillWidth: true
+                placeholderText: add.kind === "memo" ? "期限（可留空）2026/12/05 18:00" : "日期 2026/12/24 18:00"
+                placeholderTextColor: Theme.c.faint
+                font.pixelSize: 13
+                color: Theme.c.ink
+                Accessible.name: add.kind === "memo" ? "期限" : "日期"
+                background: Rectangle {
+                    radius: 5
+                    color: Theme.c.panel
+                    border.color: dueField.activeFocus ? Theme.c.red : Theme.c.line
+                }
+            }
+            Repeater {
+                model: [{ k: "tomorrow", t: "明天" }, { k: "3days", t: "3 天後" }, { k: "week", t: "下週" }]
+                Pill { required property var modelData; small: true; text: modelData.t; onClicked: dueField.text = Backend.quickDue(modelData.k, add.kind) }
+            }
+        }
+
+        // 備忘錄：依期限自動抽牌，也可以釘選
+        Text {
+            visible: add.kind === "memo"
+            text: add.preview.ok
+                  ? (add.pinned ? "已釘選 → " : "自動判斷 → ") + "抽到 " + add.cardName[add.preview.level] + (dueField.text ? "（" + add.preview.text.replace(/^.*（|）.*$/g, "") + "）" : "")
+                  : add.preview.text
+            font.pixelSize: 12
+            font.bold: true
+            color: add.preview.ok ? Theme.c.accent : Theme.c.red
+        }
+        RowLayout {
+            visible: add.kind === "memo"
+            spacing: 6
+            Repeater {
+                model: [{ k: "", t: "自動", s: "spade", c: Theme.c.faint }, { k: "limit", t: "限時", s: "heart", c: Theme.c.suit_limit },
+                        { k: "urgent", t: "急件", s: "diamond", c: Theme.c.urgent }, { k: "normal", t: "普通", s: "spade", c: Theme.c.normal }]
+                Pill {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    text: modelData.t
+                    suit: modelData.s
+                    suitColor: modelData.c
+                    checked: add.pinned === modelData.k
+                    onClicked: add.pinned = modelData.k
+                }
+            }
+        }
+        RowLayout {
+            visible: add.kind === "memo"
+            spacing: 4
+            HeartCheck { size: 20; checked: add.hasCheck; label: "加上打勾欄"; onClicked: add.hasCheck = !add.hasCheck }
+            Text { text: "加上打勾欄（點愛心完成）"; font.pixelSize: 12; color: Theme.c.sub }
+        }
+
+        // 行事曆：兩種等級
+        RowLayout {
+            visible: add.kind === "cal"
+            spacing: 6
+            Pill { Layout.fillWidth: true; text: "日程提醒"; suit: "club"; suitColor: add.calLevel === "plain" ? Theme.c.suit_plain : Theme.c.ink; checked: add.calLevel === "plain"; onClicked: add.calLevel = "plain" }
+            Pill { Layout.fillWidth: true; text: "特殊日程"; suit: "heart"; suitColor: "#F27C95"; checked: add.calLevel === "special"; tiltOn: 2; onClicked: add.calLevel = "special" }
+        }
+        Text { visible: add.kind === "cal"; text: "前一週、前三天、前一天各提醒一次"; font.pixelSize: 12; color: Theme.c.sub }
+
+        Text {
+            visible: add.error !== ""
+            text: add.error
+            font.pixelSize: 12
+            font.bold: true
+            color: Theme.c.red
+            transform: Translate { id: errShift }
+        }
+
+        Item { Layout.fillHeight: true }
+
+        // 出牌 · 儲存
+        Item {
+            Layout.fillWidth: true
+            implicitHeight: 44
+            rotation: -1
+            Accessible.role: Accessible.Button
+            Accessible.name: "儲存"
+            Rectangle { x: 3; y: 3; width: parent.width; height: parent.height; radius: 6; color: Theme.c.btnShadow }
+            Rectangle {
+                anchors.fill: parent
+                radius: 6
+                color: Theme.c.btn
+                Behavior on color { ColorAnimation { duration: 300 } }
+                RowLayout {
+                    anchors.centerIn: parent
+                    spacing: 8
+                    Suit { width: 16; height: 16; suit: "heart"; color: Theme.c.btnInk }
+                    Text { text: "出牌 · 儲存"; font.pixelSize: 16; font.weight: Font.Black; font.letterSpacing: 2; color: Theme.c.btnInk }
+                }
+            }
+            MouseArea { id: saveMa; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: add.save() }
+            scale: saveMa.pressed ? 0.96 : 1
+            Behavior on scale { NumberAnimation { duration: 90 } }
+        }
+    }
+
+    SequentialAnimation {
+        id: shakeErr
+        NumberAnimation { target: errShift; property: "x"; to: -4; duration: 50 }
+        NumberAnimation { target: errShift; property: "x"; to: 4; duration: 70 }
+        NumberAnimation { target: errShift; property: "x"; to: 0; duration: 50 }
+    }
+}
+
+</file>
+
+<file path="qml\pages\CalendarPage.qml">
+import QtQuick
+import QtQuick.Layouts
+import "../components"
+
+// 行事曆：月曆是一張黑紅（或粉白）棋盤。點日期 → 那一格像被抽出來的牌翹起來。
+// 雙擊日期直接新增日程。
+Item {
+    id: page
+    signal addOn(string dateText)
+
+    property int year: Backend.stats.year
+    property int month: Backend.stats.month
+    property int selY: Backend.stats.year
+    property int selM: Backend.stats.month
+    property int selD: Backend.stats.day
+    property int rev: 0                    // 資料更新時 +1，讓下面兩個綁定重新計算（不能直接賦值，會把綁定拆掉）
+    property var cells: { rev; return Backend.monthCells(year, month) }
+    property var events: { rev; return Backend.eventsOn(selY, selM, selD) }
+    readonly property var monthEn: ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"]
+    readonly property var monthZh: ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"]
+    readonly property int rows: cells.slice(35).some(function (c) { return c.inMonth }) ? 6 : 5
+
+    Connections {
+        target: Backend
+        function onDataRefreshed() { page.rev++ }
+    }
+
+    function shift(delta) {
+        slide.dir = delta
+        slide.restart()
+    }
+
+    component MonthButton: Item {
+        id: mb
+        property string label
+        property string tip
+        property real tilt: 0
+        signal clicked()
+        implicitWidth: 32
+        implicitHeight: 32
+        rotation: tilt
+        Accessible.role: Accessible.Button
+        Accessible.name: tip
+        CardBase {
+            anchors.fill: parent
+            radius: 5
+            Text { anchors.centerIn: parent; text: mb.label; font.family: Theme.c.display; font.weight: Font.Black; font.pixelSize: 18; color: Theme.c.cardInk }
+        }
+        MouseArea { id: ma; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: mb.clicked() }
+        scale: ma.pressed ? 0.9 : 1
+        Behavior on scale { NumberAnimation { duration: 90 } }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        spacing: 10
+
+        PageHeader { Layout.fillWidth: true; eyebrow: "CALENDAR · 月の盤面"; title: "行事曆" }
+
+        RowLayout {
+            Layout.fillWidth: true
+            MonthButton { label: "‹"; tip: "上個月"; tilt: -5; onClicked: page.shift(-1) }
+            Item { Layout.fillWidth: true }
+            Text { text: page.monthEn[page.month - 1] + " " + page.year; font.family: Theme.c.display; font.weight: Font.Black; font.pixelSize: 22; color: Theme.c.ink }
+            Text { text: page.monthZh[page.month - 1]; font.pixelSize: 12; color: Theme.c.sub }
+            Item { Layout.fillWidth: true }
+            MonthButton { label: "›"; tip: "下個月"; tilt: 5; onClicked: page.shift(1) }
+        }
+
+        // 棋盤
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: board.implicitHeight + 16
+            radius: 10
+            color: Theme.c.panel
+            border.color: Theme.c.line
+            ColumnLayout {
+                id: board
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 6
+                Row {
+                    Layout.fillWidth: true
+                    Repeater {
+                        model: ["日", "一", "二", "三", "四", "五", "六"]
+                        Text {
+                            width: board.width / 7
+                            horizontalAlignment: Text.AlignHCenter
+                            text: modelData
+                            font.pixelSize: 11
+                            font.bold: true
+                            color: index === 0 ? Theme.c.red : index === 6 ? Theme.c.accent : Theme.c.sub
+                        }
+                    }
+                }
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: grid.height
+                Grid {
+                    id: grid
+                    columns: 7
+                    Repeater {
+                        model: page.cells.slice(0, page.rows * 7)
+                        delegate: Item {
+                            id: cell
+                            required property var modelData
+                            required property int index
+                            readonly property bool picked: modelData.y === page.selY && modelData.m === page.selM && modelData.d === page.selD
+                            width: board.width / 7
+                            height: 40
+                            z: picked ? 2 : 0
+                            Accessible.role: Accessible.Button
+                            Accessible.name: modelData.m + "月" + modelData.d + "日" + (modelData.special ? "，特殊日程" : modelData.plain ? "，有日程" : "")
+
+                            Rectangle {      // 棋盤格
+                                anchors.fill: parent
+                                color: (Math.floor(cell.index / 7) + cell.index % 7) % 2 ? Theme.c.checkA : Theme.c.checkB
+                            }
+                            CardBase {       // 被抽出來的那一格
+                                anchors.fill: parent
+                                radius: 5
+                                visible: cell.picked
+                                rotation: -5
+                                scale: cell.picked ? 1.08 : 0.6
+                                Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.OutBack } }
+                            }
+                            Column {
+                                anchors.centerIn: parent
+                                rotation: cell.picked ? -5 : 0
+                                spacing: 1
+                                Rectangle {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: 24; height: 24; radius: 12
+                                    color: cell.modelData.isToday ? Theme.c.red : "transparent"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: cell.modelData.d
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                        opacity: cell.modelData.inMonth ? 1 : 0.45
+                                        color: cell.modelData.isToday ? "#FFFFFF"
+                                             : cell.picked ? Theme.c.cardInk
+                                             : cell.modelData.sunday ? Theme.c.red : Theme.c.ink
+                                    }
+                                }
+                                Suit {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: 10; height: 10
+                                    visible: cell.modelData.plain || cell.modelData.special
+                                    suit: cell.modelData.special ? "heart" : "club"
+                                    color: cell.modelData.special ? "#F27C95" : (cell.picked ? Theme.c.cardInk : Theme.c.ink)
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    page.selY = cell.modelData.y; page.selM = cell.modelData.m; page.selD = cell.modelData.d
+                                    if (!cell.modelData.inMonth) { page.year = cell.modelData.y; page.month = cell.modelData.m }
+                                }
+                                onDoubleClicked: page.addOn(Backend.dateText(cell.modelData.y, cell.modelData.m, cell.modelData.d))
+                            }
+                        }
+                    }
+                }
+                }
+            }
+        }
+
+        RowLayout {
+            spacing: 12
+            RowLayout { spacing: 4; Suit { width: 11; height: 11; suit: "club"; color: Theme.c.ink } Text { text: "日程提醒"; font.pixelSize: 11; color: Theme.c.sub } }
+            RowLayout { spacing: 4; Suit { width: 11; height: 11; suit: "heart"; color: "#F27C95" } Text { text: "特殊日程"; font.pixelSize: 11; color: Theme.c.sub } }
+            RowLayout { spacing: 4; Rectangle { width: 10; height: 10; radius: 5; color: Theme.c.red } Text { text: "今天"; font.pixelSize: 11; color: Theme.c.sub } }
+            Item { Layout.fillWidth: true }
+            Text { text: "雙擊日期可新增"; font.pixelSize: 11; color: Theme.c.sub }
+        }
+
+        Text {
+            text: page.selM + " 月 " + page.selD + " 日"
+            font.family: Theme.c.serif
+            font.weight: Font.Black
+            font.pixelSize: 14
+            color: Theme.c.ink
+        }
+        Repeater {
+            model: page.events
+            PlayingCard {
+                required property var modelData
+                required property int index
+                Layout.fillWidth: true
+                Layout.rightMargin: 6
+                compact: true
+                kind: "cal"
+                itemId: modelData.id
+                title: modelData.title
+                meta: modelData.name + " · " + modelData.time + " · 前一週、前三天、前一天提醒"
+                rank: modelData.rank
+                suit: modelData.suit
+                level: modelData.level
+                hasCheck: false
+                tilt: index % 2 ? 1 : -1
+            }
+        }
+        Text {
+            visible: page.events.length === 0
+            text: "這天沒有日程。"
+            font.pixelSize: 12
+            color: Theme.c.sub
+        }
+        Item { Layout.fillHeight: true }
+    }
+
+    // 換月：棋盤往左 / 右滑出再滑入
+    SequentialAnimation {
+        id: slide
+        property int dir: 1
+        ParallelAnimation {
+            NumberAnimation { target: grid; property: "opacity"; to: 0; duration: 110 }
+            NumberAnimation { target: grid; property: "x"; to: -24 * slide.dir; duration: 110; easing.type: Easing.InCubic }
+        }
+        ScriptAction {
+            script: {
+                var m = page.month + slide.dir, y = page.year
+                if (m < 1) { m = 12; y -= 1 }
+                if (m > 12) { m = 1; y += 1 }
+                page.year = y; page.month = m
+                grid.x = 24 * slide.dir
+            }
+        }
+        ParallelAnimation {
+            NumberAnimation { target: grid; property: "opacity"; to: 1; duration: 160 }
+            NumberAnimation { target: grid; property: "x"; to: 0; duration: 160; easing.type: Easing.OutCubic }
+        }
+    }
+}
+
+</file>
+
+<file path="qml\pages\DonePage.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "../components"
+
+// 備忘錄の敗北：被你擊敗的備忘錄 = 打出去的牌（捨て札）
+Item {
+    id: page
+    readonly property var tilts: [-0.8, 0.7, -0.5, 0.9, -0.7, 0.6, -0.9]
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        spacing: 10
+
+        PageHeader { Layout.fillWidth: true; eyebrow: "DISCARD PILE · 捨て札"; title: "備忘錄の敗北" }
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 64
+            radius: 10
+            color: Theme.c.panel
+            border.color: Theme.c.line
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 16
+                spacing: 14
+                Text {
+                    text: Backend.stats.doneMonth || 0
+                    font.family: Theme.c.display
+                    font.weight: Font.Black
+                    font.pixelSize: 42
+                    color: Theme.c.red
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "本月 · 勝"; font.family: Theme.c.serif; font.weight: Font.Black; font.pixelSize: 16; color: Theme.c.ink }
+                    Text { text: "被你擊敗的備忘錄"; font.pixelSize: 11; color: Theme.c.sub }
+                }
+                Item {       // 三張攤開的牌背
+                    implicitWidth: 54
+                    implicitHeight: 40
+                    Repeater {
+                        model: 3
+                        Rectangle {
+                            x: index * 12; y: 2
+                            width: 24; height: 34; radius: 3
+                            color: Theme.c.ivory
+                            rotation: (index - 1) * 14
+                            Checker { anchors.fill: parent; anchors.margins: 2; cell: 4 }
+                        }
+                    }
+                }
+            }
+        }
+
+        ListView {
+            id: list
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: 5
+            topMargin: 2
+            bottomMargin: 12
+            leftMargin: 4
+            rightMargin: 6
+            model: Backend.doneModel
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 5 }
+
+            // 分組標題 = 一小段剪了尾巴的彩帶
+            section.property: "group"
+            section.delegate: Item {
+                required property string section
+                width: ListView.view.width
+                height: 30
+                Item {
+                    y: 8
+                    width: tagText.implicitWidth + 26
+                    height: 18
+                    clip: true
+                    Ribbon { anchors.fill: parent; shadow: false; stripes: [["#F6A3B4", 10], ["#F9C9D3", 3]] }
+                    Text { id: tagText; x: 8; anchors.verticalCenter: parent.verticalCenter; text: parent.parent.section; font.pixelSize: 11; font.weight: Font.Black; font.letterSpacing: 2; color: "#5A0F1A" }
+                    Rectangle { x: parent.width - 6; y: 3; width: 12; height: 12; rotation: 45; color: Theme.c.dark ? "#1A0D12" : "#F2AEB7" }
+                }
+            }
+
+            delegate: Item {
+                id: row
+                required property var model
+                required property int index
+                width: ListView.view.width - 10
+                height: 38
+                rotation: page.tilts[Math.max(index, 0) % page.tilts.length]
+                CardBase {
+                    anchors.fill: parent
+                    radius: 6
+                    opacity: 0.9
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        spacing: 8
+                        ColumnLayout {
+                            Layout.preferredWidth: 26
+                            spacing: 0
+                            opacity: 0.6
+                            Text { Layout.alignment: Qt.AlignHCenter; text: row.model.rank; font.family: Theme.c.display; font.weight: Font.Black; font.pixelSize: 15; color: Theme.c["suit_" + row.model.level] }
+                            Suit { Layout.alignment: Qt.AlignHCenter; width: 11; height: 11; suit: row.model.suit; color: Theme.c["suit_" + row.model.level] }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: row.model.title
+                            font.pixelSize: 13
+                            font.strikeout: true
+                            elide: Text.ElideRight
+                            color: Theme.c.cardMuted
+                        }
+                        Rectangle {          // 命中印章
+                            implicitWidth: 38; implicitHeight: 20
+                            radius: 4
+                            rotation: -10
+                            color: "transparent"
+                            border.color: Theme.c.stamp
+                            border.width: 2
+                            Text { anchors.centerIn: parent; text: "命中"; font.family: Theme.c.serif; font.weight: Font.Black; font.pixelSize: 11; color: Theme.c.stamp }
+                        }
+                        Text { text: row.model.doneTime; font.pixelSize: 11; color: Theme.c.cardMuted }
+                        Rectangle {
+                            implicitWidth: 40; implicitHeight: 24
+                            radius: 4
+                            color: undoMa.containsMouse ? "#22000000" : "transparent"
+                            border.color: "#C9B9BC"
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "復原 " + row.model.title
+                            Text { anchors.centerIn: parent; text: "復原"; font.pixelSize: 11; color: Theme.c.cardMuted }
+                            MouseArea { id: undoMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Backend.uncomplete(row.model.id) }
+                        }
+                    }
+                }
+            }
+            add: Transition { NumberAnimation { properties: "opacity"; from: 0; to: 1; duration: 260 } }
+            remove: Transition {
+                ParallelAnimation {
+                    NumberAnimation { property: "opacity"; to: 0; duration: 220 }
+                    NumberAnimation { property: "x"; to: -60; duration: 220 }
+                }
+            }
+            displaced: Transition { NumberAnimation { properties: "y"; duration: 220 } }
+        }
+    }
+
+    Text {
+        anchors.centerIn: parent
+        visible: list.count === 0
+        text: "還沒有擊敗任何備忘錄"
+        font.pixelSize: 13
+        color: Theme.c.sub
+    }
+}
+
+</file>
+
+<file path="qml\pages\MemoPage.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "../components"
+
+// 備忘錄：備忘錄（A♥ K♦ Q♠）和行事曆（點數 = 日期，♣ / ♥）依日期混成一手牌
+Item {
+    id: page
+    signal addRequested()
+    readonly property var tilts: [-1.2, 0.9, -0.5, 1.1, -1.0, 0.6, -0.8, 1.0]
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        spacing: 10
+
+        PageHeader { Layout.fillWidth: true; eyebrow: "ALL CARDS · 手札"; title: "備忘錄" }
+
+        RowLayout {
+            spacing: 8
+            Repeater {
+                model: [{ k: "all", t: "全部" }, { k: "memo", t: "備忘錄" }, { k: "cal", t: "行事曆" }]
+                Pill {
+                    required property var modelData
+                    required property int index
+                    text: modelData.t
+                    checked: Backend.memoFilter === modelData.k
+                    tiltOn: index % 2 ? 3 : -3
+                    onClicked: Backend.memoFilter = modelData.k
+                }
+            }
+            Item { Layout.fillWidth: true }
+            AddButton { onClicked: page.addRequested() }
+        }
+
+        ListView {
+            id: list
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: 6
+            topMargin: 4
+            bottomMargin: 12
+            leftMargin: 4
+            rightMargin: 6
+            model: Backend.memoModel
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 5 }
+            delegate: PlayingCard {
+                required property var model
+                required property int index
+                width: ListView.view.width - 10
+                compact: true
+                itemId: model.id
+                kind: model.kind
+                title: model.title
+                meta: model.kind === "cal" ? model.dueText + " · 前 7／3／1 天提醒" : model.tag
+                when: model.whenText
+                rank: model.rank
+                suit: model.suit
+                level: model.level
+                hasCheck: model.hasCheck
+                tilt: page.tilts[Math.max(index, 0) % page.tilts.length]
+            }
+            add: Transition {
+                ParallelAnimation {
+                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 220 }
+                    NumberAnimation { property: "x"; from: 120; duration: 300; easing.type: Easing.OutCubic }
+                }
+            }
+            remove: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 180 } }
+            displaced: Transition { NumberAnimation { properties: "y"; duration: 240; easing.type: Easing.OutCubic } }
+        }
+    }
+
+    Text {
+        anchors.centerIn: parent
+        visible: list.count === 0
+        text: "手上沒有牌，按「＋ 新增」抽一張吧"
+        font.pixelSize: 13
+        color: Theme.c.sub
+    }
+}
+
+</file>
+
+<file path="qml\pages\PersonalPage.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import QtQuick.Shapes
+import "../components"
+
+// 個人化（身支度）：大頭貼、心境模式（冰輝夜 / 小輝夜）、便利貼視窗設定
+Item {
+    id: page
+
+    FileDialog {
+        id: picker
+        title: "選擇大頭貼"
+        nameFilters: ["圖片 (*.png *.jpg *.jpeg *.webp *.bmp)"]
+        onAccepted: Backend.setAvatar(selectedFile.toString())
+    }
+
+    component SmallButton: Rectangle {
+        id: sb
+        property string text
+        property bool primary: false
+        signal clicked()
+        implicitWidth: lbl.implicitWidth + 22
+        implicitHeight: 28
+        radius: 4
+        color: primary ? Theme.c.btn : (ma.containsMouse ? "#22808080" : "transparent")
+        border.color: primary ? Theme.c.btn : Theme.c.line
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        Text { id: lbl; anchors.centerIn: parent; text: sb.text; font.pixelSize: 12; font.bold: sb.primary; color: sb.primary ? Theme.c.btnInk : Theme.c.sub }
+        MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: sb.clicked() }
+    }
+
+    // 模式預覽卡：裡面是那個模式的迷你畫面
+    component ModeCard: Item {
+        id: mc
+        property string mode
+        property string name
+        property string desc
+        readonly property bool selected: Theme.mode === mode
+        Layout.fillWidth: true
+        implicitHeight: 112
+        opacity: selected ? 1 : 0.72
+        rotation: selected ? -2 : 1.5
+        Behavior on rotation { NumberAnimation { duration: 260; easing.type: Easing.OutBack } }
+        Behavior on opacity { NumberAnimation { duration: 200 } }
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: name
+        Accessible.checked: selected
+        CardBase {
+            anchors.fill: parent
+            radius: 8
+            borderWidth: 2
+            borderColor: mc.selected ? Theme.c.red : "transparent"
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 4
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: 54
+                    clip: true
+                    // 冰輝夜的迷你畫面
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: mc.mode === "ice"
+                        radius: 5
+                        color: "#1A0D12"
+                        Repeater { model: 6; Rectangle { x: index * 28 - 20; y: -10; width: 14; height: 80; rotation: 35; color: "#25101A" } }
+                        Rectangle { x: 10; y: 10; width: 24; height: 34; radius: 3; color: "#F5F0E6"; rotation: -8 }
+                        Rectangle { x: 38; y: 12; width: 24; height: 34; radius: 3; color: "#F5F0E6"; rotation: 6 }
+                        Ribbon { x: -10; width: parent.width + 20; y: 40; height: 7; rotation: -7; shadow: false; stripes: [["#F6A3B4", 8], ["#FFFFFF", 2]] }
+                    }
+                    // 小輝夜的迷你畫面
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: mc.mode === "sunny"
+                        radius: 5
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "#E7869C" }
+                            GradientStop { position: 1; color: "#F8D3BE" }
+                        }
+                        Rectangle { x: parent.width - 34; y: 5; width: 26; height: 26; radius: 13; color: "#D92B3A" }
+                        Rectangle { x: parent.width - 28; y: 9; width: 7; height: 5; radius: 3; color: "#FFE2E2" }
+                        Rectangle { x: 12; y: 12; width: 24; height: 34; radius: 4; color: "#FFFDFB"; rotation: -6 }
+                        Ribbon { x: -10; width: parent.width + 20; y: 44; height: 5; rotation: -3; shadow: false; stripes: [["#F27C95", 8], ["#FFFFFF", 2]] }
+                    }
+                }
+                RowLayout {
+                    Text { text: mc.name; font.family: Theme.c.serif; font.weight: Font.Black; font.pixelSize: 15; color: Theme.c.cardInk; Layout.fillWidth: true }
+                    Rectangle {
+                        visible: mc.selected
+                        implicitWidth: 40; implicitHeight: 16; radius: 3
+                        color: Theme.c.red
+                        Text { anchors.centerIn: parent; text: "使用中"; font.pixelSize: 10; font.bold: true; color: "#FFFFFF" }
+                    }
+                }
+                Text { text: mc.desc; font.pixelSize: 11; color: Theme.c.cardMuted }
+            }
+        }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setMode(mc.mode) }
+    }
+
+    component SettingRow: RowLayout {
+        id: sr
+        property string label
+        property bool last: false
+        Layout.fillWidth: true
+        Layout.preferredHeight: 40
+        Text { text: sr.label; font.pixelSize: 13; color: Theme.c.ink; Layout.fillWidth: true }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        anchors.bottomMargin: 14
+        spacing: 10
+
+        PageHeader { Layout.fillWidth: true; eyebrow: "SETTINGS · 身支度"; title: "個人化" }
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 96
+            radius: 10
+            color: Theme.c.panel
+            border.color: Theme.c.line
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 13
+                spacing: 16
+                Item {
+                    implicitWidth: 70
+                    implicitHeight: 70
+                    Image {
+                        anchors.fill: parent
+                        source: Backend.avatarUrl
+                        visible: Backend.avatarUrl !== ""
+                        smooth: true
+                        mipmap: true
+                    }
+                    Shape {
+                        anchors.fill: parent
+                        visible: Backend.avatarUrl === ""
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            strokeColor: Theme.c.accent; strokeWidth: 1.5; fillColor: "transparent"
+                            strokeStyle: ShapePath.DashLine; dashPattern: [3, 3]
+                            PathAngleArc { centerX: 35; centerY: 35; radiusX: 34; radiusY: 34; startAngle: 0; sweepAngle: 360 }
+                        }
+                    }
+                    Icon { anchors.centerIn: parent; visible: Backend.avatarUrl === ""; name: "plus"; color: Theme.c.accent; width: 20; height: 20 }
+                    Icon { x: 46; y: -12; width: 34; height: 34; rotation: 18; name: "bow"; color: Theme.c.red }
+                }
+                ColumnLayout {
+                    spacing: 7
+                    Text { text: "大頭貼"; font.pixelSize: 14; font.bold: true; color: Theme.c.ink }
+                    RowLayout {
+                        spacing: 6
+                        SmallButton { text: "上傳圖片"; primary: true; onClicked: picker.open() }
+                        SmallButton { text: "移除"; onClicked: Backend.clearAvatar() }
+                    }
+                    Text { text: "PNG / JPG，自動裁成圓形"; font.pixelSize: 11; color: Theme.c.sub }
+                }
+            }
+        }
+
+        RowLayout {
+            spacing: 6
+            Text { text: "心境模式"; font.pixelSize: 12; font.weight: Font.Black; color: Theme.c.accent }
+            Text { text: "· 側欄月亮也能切換"; font.pixelSize: 12; color: Theme.c.sub }
+        }
+        RowLayout {
+            spacing: 12
+            ModeCard { mode: "ice"; name: "冰輝夜"; desc: "深色 · 夜の賭場" }
+            ModeCard { mode: "sunny"; name: "小輝夜"; desc: "淺色 · 夕焼け風船" }
+        }
+
+        Text { text: "便利貼視窗"; font.pixelSize: 12; font.weight: Font.Black; color: Theme.c.accent; Layout.topMargin: 2 }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: settings.implicitHeight + 4
+            radius: 10
+            color: Theme.c.panel
+            border.color: Theme.c.line
+            ColumnLayout {
+                id: settings
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 0
+                SettingRow {
+                    label: "永遠置頂"
+                    Toggle { label: "永遠置頂"; checked: Backend.topmost; onToggled: (v) => Backend.topmost = v }
+                }
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.c.line }
+                SettingRow {
+                    label: "開機自動啟動"
+                    Toggle { label: "開機自動啟動"; checked: Backend.autostart; onToggled: (v) => Backend.autostart = v }
+                }
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.c.line }
+                SettingRow {
+                    label: "不透明度"
+                    Slider {
+                        id: op
+                        Layout.preferredWidth: 150
+                        from: 0.4; to: 1.0
+                        value: Backend.opacity
+                        onMoved: Backend.opacity = value
+                        Accessible.name: "不透明度"
+                        background: Rectangle {
+                            x: op.leftPadding; y: op.topPadding + op.availableHeight / 2 - height / 2
+                            width: op.availableWidth; height: 4; radius: 2; color: "#59808080"
+                            Rectangle { width: op.visualPosition * parent.width; height: parent.height; radius: 2; color: Theme.c.red }
+                        }
+                        handle: Suit {
+                            x: op.leftPadding + op.visualPosition * (op.availableWidth - width)
+                            y: op.topPadding + op.availableHeight / 2 - height / 2
+                            width: 18; height: 18
+                            suit: "heart"
+                            color: Theme.c.red
+                            stroke: "#FFFFFF"
+                            strokeWidth: 1.5
+                        }
+                    }
+                }
+            }
+        }
+        Item { Layout.fillHeight: true }
+    }
+}
+
+</file>
+
+<file path="qml\pages\TodayPage.qml">
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "../components"
+
+// 本日の勝敗：未完成的備忘錄 = 手上這一手牌
+//   新增時：牌從右邊「發」進來
+//   完成時：愛心填滿、牌滑出去；上面的愛心進度多亮一顆
+Item {
+    id: page
+    signal addRequested()
+
+    readonly property int total: Backend.stats.total || 0
+    readonly property int won: Backend.stats.doneToday || 0
+    readonly property var tilts: [-1.6, 1.2, -0.6, 1.5, -1.2, 0.8, -1.0, 1.3]
+
+    component SuitChip: Rectangle {
+        id: chip
+        property string suit
+        property color suitColor
+        property string label
+        property int n: 0
+        property bool hideWhenZero: false
+        visible: !(hideWhenZero && n === 0)
+        implicitWidth: chipRow.implicitWidth + 14
+        implicitHeight: 22
+        radius: Theme.c.dark ? 3 : 11
+        color: Theme.c.dark ? Theme.c.ivory : "#FFFFFF"
+        RowLayout {
+            id: chipRow
+            anchors.centerIn: parent
+            spacing: 4
+            Suit { width: 10; height: 10; suit: chip.suit; color: chip.suitColor }
+            Text { text: chip.label + " " + chip.n; font.pixelSize: 11; font.bold: true; color: chip.suitColor }
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        spacing: 10
+
+        PageHeader {
+            Layout.fillWidth: true
+            eyebrow: "ROUND " + (Backend.stats.dateEn || "")
+            title: "本日の勝敗"
+            titleSize: 34
+        }
+
+        // 愛心進度：命中幾件就亮幾顆
+        RowLayout {
+            spacing: 4
+            Repeater {
+                model: 10                       // 固定 10 顆，用 visible 控制（避免重建圖形）
+                Suit {
+                    visible: index < Math.min(Math.max(page.total, 1), 10)
+                    width: 20; height: 20
+                    suit: "heart"
+                    color: index < page.won ? Theme.c.red : (Theme.c.dark ? "transparent" : "#99FFFFFF")
+                    stroke: Theme.c.red
+                    strokeWidth: 1.6
+                    scale: index < page.won ? 1 : 0.92
+                    Behavior on color { ColorAnimation { duration: 300 } }
+                    Behavior on scale { NumberAnimation { duration: 300; easing.type: Easing.OutBack } }
+                }
+            }
+            Text {
+                Layout.leftMargin: 6
+                text: page.won + " / " + page.total
+                font.family: Theme.c.display
+                font.weight: Font.Black
+                font.pixelSize: 15
+                color: Theme.c.accent
+            }
+            Text { text: "命中"; font.pixelSize: 11; color: Theme.c.sub }
+        }
+
+        RowLayout {
+            spacing: 6
+            SuitChip { suit: "heart"; suitColor: Theme.c.suit_overdue; label: "逾期"; n: Backend.stats.overdue || 0; hideWhenZero: true }
+            SuitChip { suit: "heart"; suitColor: Theme.c.suit_limit; label: "限時"; n: Backend.stats.limit || 0 }
+            SuitChip { suit: "diamond"; suitColor: Theme.c.suit_urgent; label: "急件"; n: Backend.stats.urgent || 0 }
+            SuitChip { suit: "spade"; suitColor: Theme.c.suit_normal; label: "普通"; n: Backend.stats.normal || 0 }
+            Item { Layout.fillWidth: true }
+            AddButton { onClicked: page.addRequested() }
+        }
+
+        ListView {
+            id: list
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.topMargin: 2
+            clip: true
+            spacing: 8
+            topMargin: 4
+            bottomMargin: 12
+            leftMargin: 4
+            rightMargin: 6
+            model: Backend.todayModel
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 5 }
+
+            delegate: PlayingCard {
+                required property var model
+                required property int index
+                width: ListView.view.width - 10
+                itemId: model.id
+                kind: model.kind
+                title: model.title
+                meta: model.dueText
+                rank: model.rank
+                suit: model.suit
+                level: model.level
+                hasCheck: model.hasCheck
+                tilt: page.tilts[Math.max(index, 0) % page.tilts.length]
+            }
+
+            // 發牌：從右邊飛進來
+            add: Transition {
+                ParallelAnimation {
+                    NumberAnimation { property: "x"; from: 260; duration: 380; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 260 }
+                    NumberAnimation { property: "scale"; from: 0.85; to: 1; duration: 380; easing.type: Easing.OutBack }
+                }
+            }
+            remove: Transition {
+                ParallelAnimation {
+                    NumberAnimation { property: "opacity"; to: 0; duration: 220 }
+                    NumberAnimation { property: "x"; to: 60; duration: 220; easing.type: Easing.InCubic }
+                }
+            }
+            displaced: Transition {
+                NumberAnimation { properties: "x,y"; duration: 280; easing.type: Easing.OutBack }
+            }
+        }
+    }
+
+    // 全部完成：三張牌背攤開 + 「本日作戰，勝利。」
+    Column {
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: 70
+        spacing: 18
+        visible: list.count === 0
+        opacity: visible ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 400 } }
+        Item {
+            width: 130; height: 96
+            anchors.horizontalCenter: parent.horizontalCenter
+            Repeater {
+                model: 3
+                Rectangle {
+                    x: 32 + (index - 1) * 30; y: 6
+                    width: 60; height: 84; radius: 6
+                    color: Theme.c.ivory
+                    rotation: (index - 1) * 16
+                    transformOrigin: Item.Bottom
+                    Checker { anchors.fill: parent; anchors.margins: 4; cell: 9 }
+                    SequentialAnimation on rotation {
+                        loops: Animation.Infinite
+                        running: list.count === 0
+                        NumberAnimation { to: (index - 1) * 20; duration: 1400; easing.type: Easing.InOutSine }
+                        NumberAnimation { to: (index - 1) * 16; duration: 1400; easing.type: Easing.InOutSine }
+                    }
+                }
+            }
+            Suit { anchors.horizontalCenter: parent.horizontalCenter; y: 30; width: 34; height: 34; suit: "heart"; color: Theme.c.red }
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "本日作戰，勝利。"
+            font.family: Theme.c.serif
+            font.weight: Font.Black
+            font.pixelSize: 20
+            color: Theme.c.ink
+        }
+    }
+}
+
+</file>
+
+<file path="requirements.txt">
+PySide6>=6.5
+winotify>=1.1; sys_platform == "win32"
+
+</file>
+
