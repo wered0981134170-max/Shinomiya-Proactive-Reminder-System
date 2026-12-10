@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from core.db import Database
-from core.levels import (CAL_NAMES, CAL_PLAIN, CAL_SPECIAL, LEVEL_NAMES, LIMIT, MEMO_LEVELS,NORMAL, OVERDUE, URGENT, human_left, memo_level)
+from core.levels import (CAL_NAMES, CAL_PLAIN, CAL_SPECIAL, LEVEL_NAMES, LIMIT, NORMAL, OVERDUE, URGENT, human_left, memo_level)
 from core.reminder import ReminderEngine
 from .models import DiffListModel
 from .system import make_round_avatar, set_autostart
@@ -207,8 +207,8 @@ class Backend(QObject):
     memoFilter = Property(str, _get_filter, _set_filter, notify=filterChanged)
 
     # ================================================================ 操作
-    @Slot(str, str, str, str, str, bool, result=str)
-    def addItem(self, kind, title, due_text, cal_level, pinned, has_check):  # noqa: N802
+    @Slot(str, str, str, str, bool, result=str)
+    def addItem(self, kind, title, due_text, cal_level, has_check):  # noqa: N802
         title = (title or "").strip()
         if not title:
             return "請先寫下內容"
@@ -221,8 +221,7 @@ class Backend(QObject):
             self.db.add_item("cal", title, due, cal_level=cal_level if cal_level in CAL_NAMES else CAL_PLAIN,
                              has_check=False)
         else:
-            self.db.add_item("memo", title, due, pinned=pinned if pinned in MEMO_LEVELS else None,
-                             has_check=has_check)
+            self.db.add_item("memo", title, due, has_check=has_check)   # 等級一律依期限自動判斷
         self.refresh()
         self.engine.tick(datetime.now())
         return ""
@@ -263,38 +262,14 @@ class Backend(QObject):
         self.engine.paused_until = datetime.now() + timedelta(minutes=minutes)
 
     # ================================================================ 新增頁輔助
-    @Slot(str, str, result="QVariantMap")
-    def previewLevel(self, due_text, pinned):  # noqa: N802
-        """新增頁即時顯示：輸入期限後自動算出的等級。"""
+    @Slot(str, result="QVariantMap")
+    def previewLevel(self, due_text):  # noqa: N802
+        """新增頁即時顯示：選好期限後自動算出的等級。"""
         now = datetime.now()
         due = parse_due(due_text, "memo") if due_text.strip() else None
-        if due_text.strip() and due is None:
-            return {"ok": False, "level": NORMAL, "text": "日期格式：2026/12/05 09:00"}
-        auto = memo_level(due, now)
-        lv = memo_level(due, now, pinned if pinned in MEMO_LEVELS else None)
         if due is None:
-            text = "沒有期限 → 普通"
-        else:
-            text = f"自動：{LEVEL_NAMES[auto]}（{human_left(due, now)}）"
-        if lv != auto:
-            text += f" → 釘選為{LEVEL_NAMES[lv]}"
-        return {"ok": True, "level": lv, "auto": auto, "text": text}
-
-    @Slot(str, str, result=str)
-    def quickDue(self, which, kind):  # noqa: N802
-        now = datetime.now()
-        default_t = time(23, 59) if kind == "memo" else time(9, 0)
-        if which == "today":
-            dt = datetime.combine(now.date(), default_t)
-        elif which == "tomorrow":
-            dt = datetime.combine(now.date() + timedelta(days=1), default_t)
-        elif which == "3days":
-            dt = datetime.combine(now.date() + timedelta(days=3), default_t)
-        elif which == "week":
-            dt = datetime.combine(now.date() + timedelta(days=7), default_t)
-        else:
-            return ""
-        return fmt_due(dt)
+            return {"level": NORMAL, "left": ""}
+        return {"level": memo_level(due, now), "left": human_left(due, now)}
 
     # ================================================================ 月曆
     @Slot(int, int, result="QVariantList")
@@ -384,6 +359,15 @@ class Backend(QObject):
         self.settingsChanged.emit()
 
     opacity = Property(float, _get_opacity, _set_opacity, notify=settingsChanged)
+
+    def _get_clock24(self):
+        return self._flag("clock24", False)
+
+    def _set_clock24(self, v):
+        self.db.set_setting("clock24", "1" if v else "0")
+        self.settingsChanged.emit()
+
+    clock24 = Property(bool, _get_clock24, _set_clock24, notify=settingsChanged)   # 時間用 24 小時制
 
     @Slot(str)
     def setMode(self, mode):  # noqa: N802

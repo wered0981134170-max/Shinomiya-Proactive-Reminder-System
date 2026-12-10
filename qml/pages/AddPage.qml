@@ -3,32 +3,30 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "../components"
 
-// 新增一則（抽一張）：步驟 1 寫下來 → 2 備忘錄 / 行事曆 → 3 期限與等級 → 出牌
+// 新增一則（抽一張）：步驟 1 寫下來 → 2 備忘錄 / 行事曆 → 3 期限（等級自動判斷）→ 出牌
 Item {
     id: add
     signal saved(string kind)
     signal cancelled()
 
     property string kind: "memo"
-    property string pinned: ""            // "" = 依期限自動判斷
     property string calLevel: "plain"
     property bool hasCheck: true
     property string error: ""
-    property var preview: Backend.previewLevel(dueField.text, pinned)
+    property var preview: Backend.previewLevel(dueField.value)
     readonly property var cardName: ({ normal: "Q · 普通", urgent: "K · 急件", limit: "A · 限時", overdue: "A · 已逾期" })
 
     function reset(dateText, presetKind) {
         titleField.text = ""
         kind = presetKind || "memo"
-        pinned = ""
         calLevel = "plain"
         hasCheck = true
         error = ""
-        dueField.text = dateText || ""
+        dueField.value = dateText || ""
         titleField.forceActiveFocus()
     }
     function save() {
-        var err = Backend.addItem(kind, titleField.text, dueField.text, calLevel, pinned, hasCheck)
+        var err = Backend.addItem(kind, titleField.text, dueField.value, calLevel, hasCheck)
         if (err) {
             error = err
             shakeErr.restart()
@@ -157,54 +155,28 @@ Item {
             TypeCard { key: "cal"; label: "行事曆"; desc: "某天某時"; rank: "14"; suit: "club"; suitColor: Theme.c.suit_plain; tiltOn: 3 }
         }
 
-        Step { num: "3"; label: add.kind === "memo" ? "期限與等級" : "日期與種類" }
-        RowLayout {
-            spacing: 5
-            TextField {
-                id: dueField
-                Layout.fillWidth: true
-                placeholderText: add.kind === "memo" ? "期限（可留空）2026/12/05 18:00" : "日期 2026/12/24 18:00"
-                placeholderTextColor: Theme.c.faint
-                font.pixelSize: 13
-                color: Theme.c.ink
-                Accessible.name: add.kind === "memo" ? "期限" : "日期"
-                background: Rectangle {
-                    radius: 5
-                    color: Theme.c.panel
-                    border.color: dueField.activeFocus ? Theme.c.red : Theme.c.line
-                }
-            }
-            Repeater {
-                model: [{ k: "tomorrow", t: "明天" }, { k: "3days", t: "3 天後" }, { k: "week", t: "下週" }]
-                Pill { required property var modelData; small: true; text: modelData.t; onClicked: dueField.text = Backend.quickDue(modelData.k, add.kind) }
-            }
+        Step { num: "3"; label: add.kind === "memo" ? "期限" : "日期與種類" }
+        DueField {
+            id: dueField
+            Layout.fillWidth: true
+            kind: add.kind
         }
 
-        // 備忘錄：依期限自動抽牌，也可以釘選
-        Text {
-            visible: add.kind === "memo"
-            text: add.preview.ok
-                  ? (add.pinned ? "已釘選 → " : "自動判斷 → ") + "抽到 " + add.cardName[add.preview.level] + (dueField.text ? "（" + add.preview.text.replace(/^.*（|）.*$/g, "") + "）" : "")
-                  : add.preview.text
-            font.pixelSize: 12
-            font.bold: true
-            color: add.preview.ok ? Theme.c.accent : Theme.c.red
-        }
+        // 備忘錄：等級依期限自動判斷
         RowLayout {
             visible: add.kind === "memo"
             spacing: 6
-            Repeater {
-                model: [{ k: "", t: "自動", s: "spade", c: Theme.c.faint }, { k: "limit", t: "限時", s: "heart", c: Theme.c.suit_limit },
-                        { k: "urgent", t: "急件", s: "diamond", c: Theme.c.urgent }, { k: "normal", t: "普通", s: "spade", c: Theme.c.normal }]
-                Pill {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    text: modelData.t
-                    suit: modelData.s
-                    suitColor: modelData.c
-                    checked: add.pinned === modelData.k
-                    onClicked: add.pinned = modelData.k
-                }
+            Suit {
+                width: 13; height: 13
+                suit: ({ normal: "spade", urgent: "diamond", limit: "heart", overdue: "heart" })[add.preview.level]
+                color: Theme.c["suit_" + add.preview.level]
+            }
+            Text {
+                text: "自動判斷 → 抽到 " + add.cardName[add.preview.level]
+                      + (add.preview.left ? "（" + add.preview.left + "）" : "（沒有期限）")
+                font.pixelSize: 12
+                font.bold: true
+                color: Theme.c.accent
             }
         }
         RowLayout {

@@ -50,7 +50,7 @@ class ReminderEngine:
         for c in sorted(today, key=lambda c: c["due"]):
             lines.append(f"今日 {c['due']:%H:%M} {c['title']}")
         msg = "\n".join(lines)
-        self.notifier.send("月已升起 · 今日戰況", msg, loud=counts[LIMIT] + counts[OVERDUE] > 0)
+        self.notifier.send("今日戰況", msg, loud=counts[LIMIT] + counts[OVERDUE] > 0)
         return msg
 
     # ------------------------------------------------------------ 定時檢查
